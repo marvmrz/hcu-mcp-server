@@ -1,37 +1,35 @@
 #!/usr/bin/env node
+import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { loadConfig } from "./config.js";
+import { loadConfig, loadSettings } from "./config.js";
 import { HcuClient } from "./hcu/client.js";
 import { registerTools } from "./mcp/tools.js";
 import { startHttpServer } from "./mcp/http.js";
+import { OAuthServer, type OAuthData } from "./oauth.js";
+import { JsonStore } from "./store.js";
+import { TunnelManager } from "./tunnel.js";
+import { applyConfigUpdate, configTemplate } from "./plugin-config.js";
 
-const VERSION = "0.1.0";
+export const VERSION = "0.2.0";
 
 async function main(): Promise<void> {
   const config = loadConfig();
+  const settings = loadSettings(config.dataDir);
+  const tunnel = new TunnelManager();
+  const oauth = new OAuthServer({
+    store: new JsonStore<OAuthData>(join(config.dataDir, "oauth.json"), { clients: {}, refresh: {} }),
+    getPin: () => settings.get().pin,
+    publicUrl: () => settings.get().publicUrl || null,
+  });
 
   const hcu = new HcuClient({
     url: config.hcuUrl,
     authToken: config.authToken,
     pluginId: config.pluginId,
     friendlyName: { de: "Claude MCP (Heizung)", en: "Claude MCP (heating)" },
-    // In HCUweb zeigt die Plugin-Konfiguration das MCP-Zugangsgeheimnis an.
-    configTemplate: () => ({
-      groups: { access: { friendlyName: "MCP-Zugang", description: "Zugangsdaten für Claude", order: 1 } },
-      properties: config.mcpSecret
-        ? {
-            mcpSecret: {
-              dataType: "READONLY",
-              friendlyName: "MCP-Zugangsschlüssel",
-              description: `Als Bearer-Token oder im Pfad /mcp/<Schlüssel> verwenden. Port ${config.port}.`,
-              currentValue: config.mcpSecret,
-              groupId: "access",
-              order: 1,
-            },
-          }
-        : {},
-    }),
+    configTemplate: () => configTemplate(settings, tunnel, config.port, oauth.listDevices()),
+    onConfigUpdate: (props) => applyConfigUpdate(props, settings, tunnel, () => oauth.revokeAll()),
   });
   hcu.start();
 
@@ -46,14 +44,19 @@ async function main(): Promise<void> {
   } else {
     await startHttpServer({
       port: config.port,
-      secret: config.mcpSecret!,
+      secret: settings.get().mcpSecret,
+      oauth,
       createServer,
-      health: () => ({ ok: true, hcuConnected: hcu.isReady, version: VERSION }),
+      health: () => ({ ok: true, hcuConnected: hcu.isReady, tunnel: tunnel.status, version: VERSION }),
     });
-    if (config.secretFile) console.error(`[mcp] Zugangsschlüssel liegt in ${config.secretFile}`);
+    tunnel.configure(settings.get().tunnelToken);
+    if (!config.installedOnHcu) {
+      console.error(`[mcp] Anmelde-PIN und Schlüssel stehen in ${join(config.dataDir, "settings.json")}`);
+    }
   }
 
   const shutdown = async () => {
+    tunnel.stop();
     await hcu.stop();
     process.exit(0);
   };

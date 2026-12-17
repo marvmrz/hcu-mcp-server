@@ -2,11 +2,15 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { timingSafeEqual } from "node:crypto";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { OAuthServer } from "../oauth.js";
 
 export interface HttpOptions {
   port: number;
   host?: string;
+  /** Fester Schlüssel für den Zugang im Heimnetz (Bearer oder Pfad /mcp/<secret>). */
   secret: string;
+  /** OAuth-Anmeldung für Claude-Connectoren und Apps (optional). */
+  oauth?: OAuthServer;
   createServer: () => McpServer;
   health: () => Record<string, unknown>;
   log?: (msg: string) => void;
@@ -19,10 +23,14 @@ function safeEqual(a: string, b: string): boolean {
 }
 
 /** Erlaubt den Zugang per "Authorization: Bearer <secret>" oder über den Pfad /mcp/<secret>. */
-export function isAuthorized(req: IncomingMessage, secret: string): boolean {
+export function isAuthorized(req: IncomingMessage, secret: string, oauth?: OAuthServer): boolean {
   const url = new URL(req.url ?? "/", "http://localhost");
   const auth = req.headers.authorization ?? "";
-  if (auth.startsWith("Bearer ") && safeEqual(auth.slice(7).trim(), secret)) return true;
+  if (auth.startsWith("Bearer ")) {
+    const presented = auth.slice(7).trim();
+    if (safeEqual(presented, secret)) return true;
+    if (oauth?.verifyAccessToken(presented)) return true;
+  }
   const m = url.pathname.match(/^\/mcp\/([^/]+)\/?$/);
   return !!m && safeEqual(decodeURIComponent(m[1]), secret);
 }
@@ -49,8 +57,14 @@ export function startHttpServer(opts: HttpOptions): Promise<Server> {
     const path = new URL(req.url ?? "/", "http://localhost").pathname;
     try {
       if (path === "/health") return send(res, 200, opts.health());
+      if (opts.oauth && (await opts.oauth.handle(req, res))) return;
       if (!(path === "/mcp" || path.startsWith("/mcp/"))) return send(res, 404, { error: "not found" });
-      if (!isAuthorized(req, opts.secret)) return send(res, 401, { error: "unauthorized" });
+      if (!isAuthorized(req, opts.secret, opts.oauth)) {
+        const headers: Record<string, string> = { "content-type": "application/json" };
+        if (opts.oauth) headers["www-authenticate"] = `Bearer resource_metadata="${opts.oauth.resourceMetadataUrl(req)}"`;
+        res.writeHead(401, headers).end(JSON.stringify({ error: "unauthorized" }));
+        return;
+      }
       if (req.method !== "POST") {
         return send(res, 405, { jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed" }, id: null });
       }

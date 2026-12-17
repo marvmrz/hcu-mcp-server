@@ -9,9 +9,18 @@ RUN npm ci
 COPY src ./src
 RUN npm run build && npm prune --omit=dev
 
-# 2) Laufzeit-Image für die HCU
+# 2) cloudflared (ARM64) für den Fernzugriff, Version und Prüfsumme fest
+FROM --platform=$BUILDPLATFORM alpine:3 AS cloudflared
+ARG CLOUDFLARED_VERSION=2026.12.1
+ARG CLOUDFLARED_SHA256=b577984c074b37547753266775915340caf31b43893d26f62093bec172b89ae9
+RUN wget -q -O /cloudflared "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-arm64" \
+ && echo "${CLOUDFLARED_SHA256}  /cloudflared" | sha256sum -c - \
+ && chmod +x /cloudflared
+
+# 3) Laufzeit-Image für die HCU
 FROM --platform=linux/arm64 node:22-alpine
 WORKDIR /app
+COPY --from=cloudflared /cloudflared /usr/local/bin/cloudflared
 ENV NODE_ENV=production MCP_TRANSPORT=http MCP_PORT=8420
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
@@ -23,14 +32,14 @@ LABEL de.eq3.hmip.plugin.metadata=\
 '{\
   "pluginId": "io.github.marvmrz.hcu-mcp",\
   "issuer": "marvmrz",\
-  "version": "0.1.0",\
+  "version": "0.2.0",\
   "hcuMinVersion": "1.4.7",\
-  "scope": "LOCAL",\
+  "scope": "CLOUD",\
   "friendlyName": { "de": "Claude MCP (Heizung)", "en": "Claude MCP (heating)" },\
   "description": {\
-    "de": "Stellt die Heizung und weitere Funktionen der HCU als MCP-Server für Claude bereit (Port 8420).",\
+    "de": "Stellt die Heizung und weitere Funktionen der HCU als MCP-Server für Claude bereit (Port 8420), optional mit Cloudflare-Tunnel.",\
     "en": "Exposes heating and other HCU functions as an MCP server for Claude (port 8420)."\
   },\
-  "changelog": "0.1.0\n- Erste Version: Heizungswerkzeuge, Geräteliste, Connect-API-Aufrufe",\
+  "changelog": "0.2.0\n- Fernzugriff über Cloudflare-Tunnel\n- Anmeldung per PIN (OAuth) mit eigenem Zugang pro Gerät\n0.1.0\n- Erste Version: Heizungswerkzeuge",\
   "logsEnabled": true\
 }'

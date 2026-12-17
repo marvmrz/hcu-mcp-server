@@ -41,9 +41,9 @@ bearbeiten und Automationen erstellen geht nur in der Homematic IP App.
 1. Plugin-Datei `hcu-mcp-<version>.tar.gz` besorgen: aus dem GitHub-Release (wird bei jedem Tag `v*` gebaut)
    oder selbst bauen mit `./scripts/build-plugin.sh` (braucht Docker).
 2. In HCUweb unter Plugins hochladen und starten. Die HCU legt das Token selbst an.
-3. In HCUweb die Plugin-Einstellungen öffnen: dort steht der **MCP-Zugangsschlüssel**.
+3. In HCUweb die Plugin-Einstellungen öffnen: dort stehen **Anmelde-PIN** und **Schlüssel fürs Heimnetz**.
 4. Der MCP-Server läuft dann im Heimnetz unter `http://hcu1-XXXX.local:8420/mcp`
-   (Schlüssel als `Authorization: Bearer <Schlüssel>` oder im Pfad `/mcp/<Schlüssel>`).
+   (mit dem „Schlüssel fürs Heimnetz“ als `Authorization: Bearer <Schlüssel>`).
 
 ### 3b. Auf einem Rechner im selben Netz (zum Testen)
 1. In HCUweb „WebSocket freigeben“ einschalten und einen Aktivierungsschlüssel erzeugen.
@@ -65,11 +65,24 @@ bearbeiten und Automationen erstellen geht nur in der Homematic IP App.
    }
    ```
 
-### 4. Zugriff von unterwegs (offen)
-Claude in der Cloud erreicht das Heimnetz nicht direkt. Geplant ist ein Tunnel
-(z. B. Cloudflare Tunnel oder Tailscale Funnel), damit der Server als benutzerdefinierter
-Connector in Claude eingetragen werden kann. Ob ein Tunnel-Client im HCU-Container läuft,
-ist noch nicht getestet.
+### 4. Fernzugriff über Cloudflare
+Der Tunnel läuft im Plugin selbst (ausgehende Verbindung, keine Portfreigabe am Router).
+
+1. In Cloudflare: **Zero Trust > Networks > Tunnels > Create a tunnel**, Typ *Cloudflared*, Name z. B. `hcu-katrin`.
+2. Das angezeigte **Token** kopieren (die lange Zeichenkette nach `--token`). Die Installationsbefehle dort brauchst du nicht.
+3. Unter **Public Hostname** z. B. `hcu.<deine-domain>` anlegen, Dienst `HTTP`, URL `localhost:8420`.
+4. In HCUweb in den Plugin-Einstellungen das Token in **Cloudflare-Tunnel-Token** einfügen und als **Öffentliche Adresse** `https://hcu.<deine-domain>` eintragen. Der **Tunnel-Status** zeigt dann „verbunden“.
+
+### 5. Claude verbinden
+1. In Claude unter **Einstellungen > Connectors > Benutzerdefinierten Connector hinzufügen** die Adresse `https://hcu.<deine-domain>/mcp` eintragen.
+2. Beim Verbinden öffnet sich die Anmeldeseite der HCU: **Anmelde-PIN** aus HCUweb eingeben und dem Zugang einen Namen geben.
+3. Fertig. Claude meldet sich danach selbst weiter an.
+
+### Zugänge und Sicherheit
+- Jedes Gerät und jede Anwendung hat einen eigenen Zugang (in HCUweb unter „Angemeldete Zugänge“).
+- „Neue PIN erzeugen und alle abmelden“ sperrt alle Zugänge auf einmal.
+- Nach 5 falschen PINs ist die Anmeldung 15 Minuten gesperrt.
+- Eine spätere iOS-App nutzt dieselbe Anmeldung und speichert ihren Zugang im Schlüsselbund, freigegeben per Face ID.
 
 ## Konfiguration (Umgebungsvariablen)
 
@@ -80,7 +93,11 @@ ist noch nicht getestet.
 | `HCU_PLUGIN_ID` | `io.github.marvmrz.hcu-mcp` | Plugin-ID (muss zum Token passen) |
 | `MCP_TRANSPORT` | `http` auf der HCU, sonst `stdio` | Art der MCP-Verbindung |
 | `MCP_PORT` | `8420` | HTTP-Port |
-| `MCP_SECRET` | wird erzeugt (`/data/mcp-secret`) | Zugangsschlüssel für HTTP |
+| `MCP_SECRET` | wird erzeugt (`/data/settings.json`) | Schlüssel fürs Heimnetz |
+| `MCP_PIN` | wird erzeugt | Anmelde-PIN für OAuth |
+| `CLOUDFLARE_TUNNEL_TOKEN` | leer | alternativ zur Eingabe in HCUweb |
+| `PUBLIC_URL` | aus Headern | öffentliche Adresse, z. B. `https://hcu.example.de` |
+| `DATA_DIR` | `/data` auf der HCU, sonst `./data` | Speicherort für Einstellungen und Anmeldungen |
 | `HCU_ALLOW_SECURITY` | `false` | Alarm, Schlösser, Garagentor über `hcu_request` erlauben |
 
 ## Entwicklung

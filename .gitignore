@@ -5,3 +5,4 @@ authtoken.txt
 *.token
 .env
 .mcp-secret
+data/

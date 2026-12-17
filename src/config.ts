@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { randomBytes } from "node:crypto";
-import { dirname } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { randomBytes, randomInt } from "node:crypto";
+import { join } from "node:path";
+import { JsonStore, defaultDataDir } from "./store.js";
 
 export interface Config {
   hcuUrl: string;
@@ -8,31 +9,41 @@ export interface Config {
   pluginId: string;
   transport: "stdio" | "http";
   port: number;
-  /** Geheimnis für den MCP-Zugang über HTTP (Bearer-Token oder Pfad /mcp/<secret>). */
-  mcpSecret: string | null;
-  secretFile: string | null;
   allowSecurity: boolean;
   installedOnHcu: boolean;
+  dataDir: string;
+}
+
+/** Einstellungen, die über HCUweb geändert werden und in /data/settings.json liegen. */
+export interface Settings {
+  /** Fester Schlüssel für den Zugang im Heimnetz */
+  mcpSecret: string;
+  /** PIN für die OAuth-Anmeldung (Claude-Connector, App) */
+  pin: string;
+  /** Token eines Cloudflare-Tunnels (Dashboard: Zero Trust > Networks > Tunnels) */
+  tunnelToken: string;
+  /** Öffentliche Adresse, z. B. https://hcu.example.de */
+  publicUrl: string;
 }
 
 export const DEFAULT_PLUGIN_ID = "io.github.marvmrz.hcu-mcp";
 const CONTAINER_TOKEN_FILE = "/TOKEN";
-const CONTAINER_DATA_DIR = "/data";
 
-function readTrimmed(path: string): string {
-  return readFileSync(path, "utf8").trim();
-}
+export const newSecret = () => randomBytes(24).toString("base64url");
+export const newPin = () => String(randomInt(0, 100_000_000)).padStart(8, "0");
 
-/** Liest oder erzeugt das MCP-Zugangsgeheimnis (wird in /data gespeichert und in HCUweb angezeigt). */
-export function loadOrCreateSecret(file: string): string {
-  if (existsSync(file)) {
-    const s = readTrimmed(file);
-    if (s.length >= 24) return s;
-  }
-  const secret = randomBytes(24).toString("base64url");
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, secret + "\n", { mode: 0o600 });
-  return secret;
+export function loadSettings(dataDir: string, env: NodeJS.ProcessEnv = process.env): JsonStore<Settings> {
+  const store = new JsonStore<Settings>(join(dataDir, "settings.json"), { mcpSecret: "", pin: "", tunnelToken: "", publicUrl: "" });
+  const s = store.get();
+  const patch: Partial<Settings> = {};
+  if (env.MCP_SECRET) patch.mcpSecret = env.MCP_SECRET.trim();
+  else if (!s.mcpSecret) patch.mcpSecret = newSecret();
+  if (env.MCP_PIN) patch.pin = env.MCP_PIN.trim();
+  else if (!s.pin) patch.pin = newPin();
+  if (env.CLOUDFLARE_TUNNEL_TOKEN) patch.tunnelToken = env.CLOUDFLARE_TUNNEL_TOKEN.trim();
+  if (env.PUBLIC_URL) patch.publicUrl = env.PUBLIC_URL.trim();
+  if (Object.keys(patch).length) store.update(patch);
+  return store;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -40,7 +51,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 
   let authToken = env.HCU_TOKEN?.trim() ?? "";
   const tokenFile = env.HCU_TOKEN_FILE ?? (installedOnHcu ? CONTAINER_TOKEN_FILE : undefined);
-  if (!authToken && tokenFile) authToken = readTrimmed(tokenFile);
+  if (!authToken && tokenFile) authToken = readFileSync(tokenFile, "utf8").trim();
   if (!authToken) {
     throw new Error("Kein HCU-Token: HCU_TOKEN oder HCU_TOKEN_FILE setzen (Token holen mit `npm run token`).");
   }
@@ -55,22 +66,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const transport = (env.MCP_TRANSPORT ?? (installedOnHcu ? "http" : "stdio")) as Config["transport"];
   if (transport !== "stdio" && transport !== "http") throw new Error("MCP_TRANSPORT muss stdio oder http sein.");
 
-  let mcpSecret: string | null = env.MCP_SECRET?.trim() || null;
-  let secretFile: string | null = null;
-  if (transport === "http" && !mcpSecret) {
-    secretFile = env.MCP_SECRET_FILE ?? (installedOnHcu ? `${CONTAINER_DATA_DIR}/mcp-secret` : "./.mcp-secret");
-    mcpSecret = loadOrCreateSecret(secretFile);
-  }
-
   return {
     hcuUrl,
     authToken,
     pluginId: env.HCU_PLUGIN_ID ?? DEFAULT_PLUGIN_ID,
     transport,
     port: Number(env.MCP_PORT ?? 8420),
-    mcpSecret,
-    secretFile,
     allowSecurity: env.HCU_ALLOW_SECURITY === "true",
     installedOnHcu,
+    dataDir: defaultDataDir(installedOnHcu),
   };
 }
