@@ -97,12 +97,25 @@ struct ChatView: View {
         .background(Theme.background)
     }
 
+    /// iOS übernimmt nach dem Leeren manchmal noch die laufende Autokorrektur bzw. den
+    /// Wortvorschlag und schreibt den alten Text zurück ins Feld. Darum zusätzlich kurz
+    /// danach noch einmal leeren.
+    private func clearInput() {
+        input = ""
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(60))
+            input = ""
+            try? await Task.sleep(for: .milliseconds(200))
+            input = ""
+        }
+    }
+
     private var canSend: Bool { !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !thinking }
 
     private func send(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, !thinking else { return }
-        input = ""
+        clearInput()
         withAnimation { model.chat.append(ChatMessage(role: .user, text: t)) }
         ask()
     }
