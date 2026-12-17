@@ -106,6 +106,10 @@ export function startHttpServer(opts: HttpOptions): Promise<Server> {
       if (!res.headersSent) send(res, 400, { jsonrpc: "2.0", error: { code: -32700, message: "Bad request" }, id: null });
     }
   });
+  // Hinter dem Cloudflare-Tunnel: Verbindungen länger offen halten als cloudflared,
+  // sonst schließt Node eine Verbindung, die cloudflared gerade wiederverwendet -> 502.
+  server.keepAliveTimeout = 120_000;
+  server.headersTimeout = 125_000;
   return new Promise((resolve) => {
     server.listen(opts.port, opts.host ?? "0.0.0.0", () => {
       log(`MCP über HTTP auf Port ${opts.port} (Pfad /mcp)`);
