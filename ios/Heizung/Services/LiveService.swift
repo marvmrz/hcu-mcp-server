@@ -63,6 +63,7 @@ final class LiveService: HomeService, @unchecked Sendable {
     // MARK: Anfragen
 
     private struct Empty: Decodable {}
+    private struct APIErrorBody: Decodable { var error: String }
 
     private func escape(_ s: String) -> String {
         s.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? s
@@ -93,9 +94,8 @@ final class LiveService: HomeService, @unchecked Sendable {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             if status == 401 { throw ServiceError.signedOut }
-            struct Err: Decodable { var error: String }
             if status == 404 { throw ServiceError(message: "Diese Funktion kennt der Server noch nicht. Ein Update kommt automatisch.") }
-            let text = (try? JSONDecoder().decode(Err.self, from: data))?.error
+            let text = (try? JSONDecoder().decode(APIErrorBody.self, from: data))?.error
             throw ServiceError(message: text ?? "Der Server antwortet mit Fehler \(status).")
         }
         if T.self == Empty.self || data.isEmpty { return try LiveService.decoder.decode(T.self, from: data.isEmpty ? Data("{}".utf8) : data) }

@@ -1,6 +1,7 @@
 import AuthenticationServices
 import CryptoKit
 import Foundation
+import SwiftUI
 
 /// Anmeldung am HCU-Server: OAuth 2.1 mit PKCE. Die PIN aus HCUweb wird auf der
 /// Anmeldeseite des Servers eingegeben, die App sieht sie nie.
