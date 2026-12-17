@@ -66,28 +66,6 @@ struct AIView: View {
                         .background(Theme.ink, in: RoundedRectangle(cornerRadius: 18))
                     }
 
-                    SectionTitle(title: "Entscheidungen", trailing: "\(o.log.count) Einträge")
-                    if o.log.isEmpty {
-                        Text("Noch keine Änderungen.").font(.subheadline).foregroundStyle(Theme.secondary).card()
-                    } else {
-                        VStack(spacing: 0) {
-                            ForEach(Array(o.log.enumerated()), id: \.offset) { i, l in
-                                HStack(alignment: .top, spacing: 12) {
-                                    Text(Format.time(l.time)).font(.footnote).foregroundStyle(Theme.secondary).frame(width: 48, alignment: .leading)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(l.change).font(.footnote.weight(.semibold))
-                                        if let r = l.reason { Text(r).font(.footnote).foregroundStyle(Theme.secondary) }
-                                    }
-                                    Spacer(minLength: 0)
-                                }
-                                .padding(.vertical, 10)
-                                if i < o.log.count - 1 { Divider().overlay(Theme.line) }
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 18))
-                    }
-
                     if let offsets = o.offsets, !offsets.isEmpty {
                         SectionTitle(title: "Offset-Check")
                         VStack(spacing: 0) {
