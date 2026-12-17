@@ -11,9 +11,12 @@ import { JsonStore } from "./store.js";
 import { TunnelManager } from "./tunnel.js";
 import { applyConfigUpdate, configTemplate } from "./plugin-config.js";
 import { DEFAULT_SCHEDULE, Scheduler, type ScheduleData } from "./schedule.js";
+import { Updater } from "./update/updater.js";
 import { AiManager, DEFAULT_AI, History, type AiData, type HistoryData } from "./ai-manager.js";
 
-export const VERSION = "0.4.0";
+export const VERSION = "0.5.0";
+/** Version des Plugin-Images (vom Loader gesetzt); ohne Loader gleich der App-Version */
+const IMAGE_VERSION = process.env.HCU_IMAGE_VERSION ?? VERSION;
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -30,8 +33,8 @@ async function main(): Promise<void> {
     authToken: config.authToken,
     pluginId: config.pluginId,
     friendlyName: { de: "Claude MCP (Heizung)", en: "Claude MCP (heating)" },
-    configTemplate: () => configTemplate(settings, tunnel, config.port, oauth.listDevices(), ai),
-    onConfigUpdate: (props) => applyConfigUpdate(props, settings, tunnel, () => oauth.revokeAll(), ai),
+    configTemplate: () => configTemplate(settings, tunnel, config.port, oauth.listDevices(), ai, updater, { app: VERSION, image: IMAGE_VERSION }),
+    onConfigUpdate: (props) => applyConfigUpdate(props, settings, tunnel, () => oauth.revokeAll(), ai, updater),
   });
   hcu.start();
 
@@ -55,9 +58,19 @@ async function main(): Promise<void> {
   });
   ai.start();
 
+  const updater: Updater = new Updater({
+    dataDir: config.dataDir,
+    currentVersion: VERSION,
+    imageVersion: IMAGE_VERSION,
+    getToken: () => settings.get().githubToken,
+    isEnabled: () => settings.get().autoUpdate && config.installedOnHcu,
+    canRestart: process.env.HCU_LOADER === "1",
+  });
+  updater.start();
+
   const createServer = () => {
     const server = new McpServer({ name: "hcu-mcp-server", version: VERSION });
-    registerTools(server, hcu, { allowSecurity: config.allowSecurity, scheduler, ai });
+    registerTools(server, hcu, { allowSecurity: config.allowSecurity, scheduler, ai, updater });
     return server;
   };
 
@@ -69,7 +82,7 @@ async function main(): Promise<void> {
       secret: settings.get().mcpSecret,
       oauth,
       createServer,
-      health: () => ({ ok: true, hcuConnected: hcu.isReady, tunnel: tunnel.status, version: VERSION }),
+      health: () => ({ ok: true, hcuConnected: hcu.isReady, tunnel: tunnel.status, version: VERSION, image: IMAGE_VERSION, update: updater.status.result }),
     });
     tunnel.configure(settings.get().tunnelToken);
     if (!config.installedOnHcu) {
@@ -78,6 +91,7 @@ async function main(): Promise<void> {
   }
 
   const shutdown = async () => {
+    updater.stop();
     ai.stop();
     scheduler.stop();
     tunnel.stop();

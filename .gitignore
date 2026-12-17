@@ -6,3 +6,4 @@ authtoken.txt
 .env
 .mcp-secret
 data/
+release/

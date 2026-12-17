@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { HcuClient } from "../hcu/client.js";
 import { HeatingService, findRoom, heatingRooms, homeClimate, type HeatingRoom } from "../heating.js";
 import { describeAiLog, type AiManager } from "../ai-manager.js";
+import type { Updater } from "../update/updater.js";
 import { DAY_KEYS, describeSchedule, roomKey, type RoomSchedule, type Scheduler } from "../schedule.js";
 
 export interface ToolOptions {
@@ -16,6 +17,7 @@ export interface ToolOptions {
   scheduler?: Scheduler;
   /** KI-Manager; ohne ihn gibt es keine ai_manager_*-Werkzeuge. */
   ai?: AiManager;
+  updater?: Updater;
 }
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
@@ -492,6 +494,20 @@ export function registerTools(server: McpServer, hcu: HcuClient, opts: ToolOptio
         const changes = e.changes.map((c) => `\n- ${c.room}: ${c.what} (${c.reason})`).join("");
         return text(`${e.error ? `Fehler: ${e.error}\n` : ""}${e.summary}${changes}`);
       }),
+    );
+  }
+  const updater = opts.updater;
+  if (updater) {
+    server.registerTool(
+      "server_update",
+      {
+        title: "Server: Update",
+        description:
+          "Prüft, ob es eine neue Version dieses Servers gibt, und installiert sie auf Wunsch (der Server startet dann kurz neu, Verbindung ist nach wenigen Sekunden wieder da).",
+        inputSchema: { install: z.boolean().default(false).describe("true = gleich installieren") },
+        annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+      },
+      async ({ install }: { install: boolean }) => text(await updater.check(install)),
     );
   }
 }

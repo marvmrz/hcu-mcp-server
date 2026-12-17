@@ -1,0 +1,31 @@
+# Baut das App-Bundle (ohne Docker) und veröffentlicht es als Release app-vX.Y.Z.
+# Das Plugin auf der HCU holt sich neue Releases selbst (Updater + Loader).
+# Ein neues Plugin-Image (plugin.yml) ist nur nötig, wenn sich Node, cloudflared oder der Loader ändern.
+name: App-Update veröffentlichen
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run bundle
+      - name: Release anlegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if gh release view "app-v$VERSION" >/dev/null 2>&1; then
+            echo "app-v$VERSION gibt es schon, Version in package.json und src/index.ts anheben." && exit 1
+          fi
+          gh release create "app-v$VERSION" release/app.mjs release/manifest.json \
+            --target "$GITHUB_SHA" --title "App $VERSION" --notes "Automatisches Update für das HCU-Plugin."

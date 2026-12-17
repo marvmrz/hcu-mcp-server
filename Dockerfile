@@ -26,13 +26,13 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY package.json ./
 EXPOSE 8420
-ENTRYPOINT ["node", "dist/index.js"]
+ENTRYPOINT ["node", "dist/loader.js"]
 
 LABEL de.eq3.hmip.plugin.metadata=\
 '{\
   "pluginId": "io.github.marvmrz.hcu-mcp",\
   "issuer": "marvmrz",\
-  "version": "0.4.0",\
+  "version": "0.5.0",\
   "hcuMinVersion": "1.4.7",\
   "scope": "CLOUD",\
   "friendlyName": { "de": "Claude MCP (Heizung)", "en": "Claude MCP (heating)" },\
@@ -40,6 +40,6 @@ LABEL de.eq3.hmip.plugin.metadata=\
     "de": "Stellt die Heizung und weitere Funktionen der HCU als MCP-Server für Claude bereit (Port 8420), optional mit Cloudflare-Tunnel.",\
     "en": "Exposes heating and other HCU functions as an MCP server for Claude (port 8420)."\
   },\
-  "changelog": "0.4.0\n- KI-Manager: Claude passt den Heizplan selbst an (API-Schlüssel in den Plugin-Einstellungen)\n- Verlauf der Raumtemperaturen (7 Tage)\n0.3.1\n- Heizplan: Profilsprung der HCU nach Rückkehr in Automatik wird korrigiert, Handänderungen gelten höchstens 4 Stunden\n0.3.0\n- Eigener Heizplan im Server (Zeiträume pro Raum, Werktag/Wochenende, Vorlauf für Fußbodenheizung)\n- Thermostate ohne Heizungsgruppe lesbar, CO₂ in der Übersicht\n0.2.3\n- Anmeldung: Weiterleitung zu Claude nach PIN-Eingabe repariert\n0.2.2\n- Tunnel-Token darf als ganze Befehlszeile eingefügt werden\n- Relais-Thermostate (WGT + MMR) in der Übersicht\n0.2.0\n- Fernzugriff über Cloudflare-Tunnel\n- Anmeldung per PIN (OAuth) mit eigenem Zugang pro Gerät\n0.1.0\n- Erste Version: Heizungswerkzeuge",\
+  "changelog": "0.5.0\n- Updates kommen automatisch von GitHub (Lese-Token in den Einstellungen), kein Hochladen mehr nötig\n0.4.0\n- KI-Manager: Claude passt den Heizplan selbst an (API-Schlüssel in den Plugin-Einstellungen)\n- Verlauf der Raumtemperaturen (7 Tage)\n0.3.1\n- Heizplan: Profilsprung der HCU nach Rückkehr in Automatik wird korrigiert, Handänderungen gelten höchstens 4 Stunden\n0.3.0\n- Eigener Heizplan im Server (Zeiträume pro Raum, Werktag/Wochenende, Vorlauf für Fußbodenheizung)\n- Thermostate ohne Heizungsgruppe lesbar, CO₂ in der Übersicht\n0.2.3\n- Anmeldung: Weiterleitung zu Claude nach PIN-Eingabe repariert\n0.2.2\n- Tunnel-Token darf als ganze Befehlszeile eingefügt werden\n- Relais-Thermostate (WGT + MMR) in der Übersicht\n0.2.0\n- Fernzugriff über Cloudflare-Tunnel\n- Anmeldung per PIN (OAuth) mit eigenem Zugang pro Gerät\n0.1.0\n- Erste Version: Heizungswerkzeuge",\
   "logsEnabled": true\
 }'

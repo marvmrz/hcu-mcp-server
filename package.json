@@ -1,6 +1,6 @@
 {
   "name": "hcu-mcp-server",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "MCP-Server für die Homematic IP Home Control Unit (Connect API), Schwerpunkt Heizung",
   "type": "module",
   "license": "UNLICENSED",
@@ -17,7 +17,8 @@
     "dev": "tsx src/index.ts",
     "token": "tsx scripts/get-token.ts",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "bundle": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node22 --outfile=release/app.mjs --external:bufferutil --external:utf-8-validate \"--banner:js=import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);\" && node scripts/make-manifest.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.22.0",
@@ -28,8 +29,10 @@
   "devDependencies": {
     "@types/node": "^26.6.12",
     "@types/ws": "^8.18.2",
+    "esbuild": "^0.28.2",
     "tsx": "^4.23.16",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
-  }
+  },
+  "hcuMinImage": "0.5.0"
 }

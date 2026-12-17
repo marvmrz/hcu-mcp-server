@@ -6,6 +6,7 @@ import type { JsonStore } from "./store.js";
 import { newPin, type Settings } from "./config.js";
 import type { TunnelManager } from "./tunnel.js";
 import type { AiManager } from "./ai-manager.js";
+import type { Updater } from "./update/updater.js";
 
 const truthy = (v: unknown) => v === true || v === "true";
 
@@ -15,6 +16,8 @@ export function configTemplate(
   port: number,
   devices: Array<{ device: string; since: number }> = [],
   ai?: AiManager,
+  updater?: Updater,
+  versions: { app: string; image: string } = { app: "", image: "" },
 ): Json {
   const s = settings.get();
   return {
@@ -22,6 +25,7 @@ export function configTemplate(
       access: { friendlyName: "Anmeldung", description: "Zugang für Claude und Apps", order: 1 },
       remote: { friendlyName: "Fernzugriff (Cloudflare)", description: "Erreichbarkeit von außerhalb des Heimnetzes", order: 2 },
       ai: { friendlyName: "KI-Manager (Claude)", description: "Claude passt den Heizplan selbst an", order: 3 },
+      update: { friendlyName: "Updates", description: "Neue Versionen holt sich das Plugin selbst von GitHub", order: 4 },
     },
     properties: {
       loginPin: {
@@ -104,6 +108,43 @@ export function configTemplate(
         groupId: "ai",
         order: 3,
       },
+      githubToken: {
+        dataType: "PASSWORD",
+        friendlyName: "GitHub-Lese-Token",
+        description: s.githubToken
+          ? "Ein Token ist gespeichert. Leer lassen = unverändert, 'aus' = Token entfernen."
+          : "Fine-grained Token mit Lesezugriff (Contents: Read) auf das Repo hcu-mcp-server einfügen.",
+        currentValue: "",
+        groupId: "update",
+        order: 1,
+      },
+      autoUpdate: {
+        dataType: "BOOLEAN",
+        friendlyName: "Updates automatisch installieren",
+        defaultValue: "true",
+        currentValue: String(s.autoUpdate),
+        groupId: "update",
+        order: 2,
+      },
+      updateNow: {
+        dataType: "BOOLEAN",
+        friendlyName: "Jetzt nach Updates suchen",
+        defaultValue: "false",
+        currentValue: "false",
+        groupId: "update",
+        order: 3,
+      },
+      updateStatus: {
+        dataType: "READONLY",
+        friendlyName: "Version und letzter Stand",
+        currentValue:
+          `App ${versions.app}, Plugin ${versions.image}. ` +
+          (updater?.status.lastCheck
+            ? `${new Date(updater.status.lastCheck).toLocaleString("de-DE", { timeZone: "Europe/Berlin" })}: ${updater.status.result}`
+            : "Noch nicht geprüft."),
+        groupId: "update",
+        order: 4,
+      },
       tunnelStatus: {
         dataType: "READONLY",
         friendlyName: "Tunnel-Status",
@@ -122,6 +163,7 @@ export function applyConfigUpdate(
   tunnel: TunnelManager,
   onPinReset: () => void,
   ai?: AiManager,
+  updater?: Updater,
 ): string | void {
   const patch: Partial<Settings> = {};
   const notes: string[] = [];
@@ -152,7 +194,17 @@ export function applyConfigUpdate(
     ai.update({ enabled: truthy(props.aiEnabled) });
     notes.push(truthy(props.aiEnabled) ? "KI-Manager eingeschaltet." : "KI-Manager ausgeschaltet.");
   }
+  if (typeof props.githubToken === "string" && props.githubToken.trim()) {
+    const t = props.githubToken.trim();
+    patch.githubToken = t.toLowerCase() === "aus" ? "" : t;
+    notes.push(patch.githubToken ? "GitHub-Token gespeichert." : "GitHub-Token entfernt.");
+  }
+  if (props.autoUpdate !== undefined) patch.autoUpdate = truthy(props.autoUpdate);
   const s = settings.update(patch);
   tunnel.configure(s.tunnelToken);
+  if (updater && (truthy(props.updateNow) || patch.githubToken)) {
+    void updater.check(true);
+    notes.push("Suche nach Updates läuft, Ergebnis steht gleich unter Updates.");
+  }
   return notes.join(" ") || undefined;
 }

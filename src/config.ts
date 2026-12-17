@@ -26,6 +26,10 @@ export interface Settings {
   publicUrl: string;
   /** Claude-API-Schlüssel für den KI-Manager */
   anthropicApiKey: string;
+  /** GitHub-Lese-Token für Updates aus dem privaten Repo */
+  githubToken: string;
+  /** Updates automatisch installieren */
+  autoUpdate: boolean;
 }
 
 export const DEFAULT_PLUGIN_ID = "io.github.marvmrz.hcu-mcp";
@@ -35,7 +39,7 @@ export const newSecret = () => randomBytes(24).toString("base64url");
 export const newPin = () => String(randomInt(0, 100_000_000)).padStart(8, "0");
 
 export function loadSettings(dataDir: string, env: NodeJS.ProcessEnv = process.env): JsonStore<Settings> {
-  const store = new JsonStore<Settings>(join(dataDir, "settings.json"), { mcpSecret: "", pin: "", tunnelToken: "", publicUrl: "", anthropicApiKey: "" });
+  const store = new JsonStore<Settings>(join(dataDir, "settings.json"), { mcpSecret: "", pin: "", tunnelToken: "", publicUrl: "", anthropicApiKey: "", githubToken: "", autoUpdate: true });
   const s = store.get();
   const patch: Partial<Settings> = {};
   if (env.MCP_SECRET) patch.mcpSecret = env.MCP_SECRET.trim();
