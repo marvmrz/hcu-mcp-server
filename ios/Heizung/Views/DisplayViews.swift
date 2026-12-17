@@ -18,6 +18,7 @@ struct DisplayScheduleView: View {
                             .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                             .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 14))
                     }
+                    manual(o)
                     form(o.schedule, displays: o.displays.filter { $0.roomId != nil })
                 } else {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 200)
@@ -85,6 +86,63 @@ struct DisplayScheduleView: View {
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 18))
         .opacity(s.enabled ? 1 : 0.5)
         .disabled(!s.enabled)
+    }
+
+    /// Sofort schalten, unabhängig vom Zeitplan. Gilt bis zum nächsten Wechsel im Plan.
+    @ViewBuilder
+    private func manual(_ o: DisplayOverview) -> some View {
+        let list = o.displays.filter { $0.roomId != nil }
+        SectionTitle(title: "Jetzt schalten")
+        HStack(spacing: 10) {
+            Button { setAll(list, 0) } label: {
+                Label("Alle aus", systemImage: "sun.min").font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(Theme.text, in: RoundedRectangle(cornerRadius: 14))
+                    .foregroundStyle(Theme.background)
+            }
+            Button { setAll(list, o.schedule.dayLevel) } label: {
+                Label("Alle an", systemImage: "sun.max.fill").font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+                    .foregroundStyle(Theme.text)
+            }
+        }
+        VStack(spacing: 0) {
+            ForEach(Array(list.enumerated()), id: \.element.id) { i, d in
+                let on = (d.level ?? 1) > 0
+                HStack {
+                    Text(d.room).font(.subheadline)
+                    Spacer()
+                    Text(on ? "\(Int(((d.level ?? 1) * 100).rounded())) %" : "Aus")
+                        .font(.footnote).foregroundStyle(Theme.secondary).monospacedDigit()
+                    Button(on ? "Aus" : "An") { setOne(d, on ? 0 : o.schedule.dayLevel) }
+                        .font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 14).frame(minWidth: 60, minHeight: 36)
+                        .background(on ? Theme.background : Theme.accentSoft, in: Capsule())
+                        .foregroundStyle(on ? Theme.text : Theme.accent)
+                        .accessibilityLabel("\(d.room) Display \(on ? "ausschalten" : "einschalten")")
+                }
+                .padding(.vertical, 8)
+                if i < list.count - 1 { Divider().overlay(Theme.line) }
+            }
+        }
+        .padding(.horizontal, 16)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 18))
+        Text("Von Hand geschaltet gilt bis zum nächsten Wechsel im Zeitplan.")
+            .font(.footnote).foregroundStyle(Theme.secondary)
+        SectionTitle(title: "Zeitplan")
+    }
+
+    private func setOne(_ d: DisplayInfo, _ level: Double) {
+        guard let id = d.roomId else { return }
+        if let i = overview?.displays.firstIndex(where: { $0.id == d.id }) { overview?.displays[i].level = level }
+        Task {
+            do { try await model.service.setDisplay(room: id, level: level) } catch { model.show(error) }
+        }
+    }
+
+    private func setAll(_ list: [DisplayInfo], _ level: Double) {
+        for d in list { setOne(d, level) }
     }
 
     private func timeRow(_ title: String, key: WritableKeyPath<DisplaySchedule, String>) -> some View {
