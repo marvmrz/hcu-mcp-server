@@ -2,11 +2,12 @@
  * JSON-Schnittstelle für die iOS-App unter /api/v1. Gleicher Bearer-Token wie /mcp.
  * Fehler kommen als { error: "Text für Menschen" }, Zeiten als ISO 8601.
  */
+import { analyzeRegulation, type Rating } from "./regulation.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { HcuClient } from "./hcu/client.js";
 import { HeatingService, findRoom, heatingRooms, homeClimate, type HeatingRoom } from "./heating.js";
 import { roomKey, type Scheduler } from "./schedule.js";
-import { deviceOffset, offsetAdvice, type AiManager } from "./ai-manager.js";
+import { deviceOffset, offsetAdvice, type AiManager, type Sample } from "./ai-manager.js";
 import type { Presence, PresenceState } from "./presence.js";
 import type { Updater } from "./update/updater.js";
 import { listDisplays, type DisplayScheduler } from "./displays.js";
@@ -70,6 +71,53 @@ export function createApi(deps: ApiDeps) {
     };
   };
 
+  const VERDICT: Record<Rating, string | null> = { gut: "ok", zu_warm: "zu warm", zu_kalt: "zu kalt", schwankt: "schwingt", zu_wenig_daten: null };
+  const regulationJson = (samples: Sample[], name: string, hours: number) => {
+    const rep = analyzeRegulation(samples, name, hours);
+    return { verdict: VERDICT[rep.rating], findings: rep.findings, report: rep };
+  };
+  const roomHistory = (samples: Sample[], name: string, hours: number) => {
+    const key = roomKey(name).toLowerCase();
+    const from = Date.now() - hours * 3_600_000;
+    const ss = samples.filter((s) => s.t >= from && s.room.toLowerCase() === key).sort((a, b) => a.t - b.t);
+    // höchstens ~300 Punkte: zu Gruppen zusammenfassen
+    const group = Math.max(1, Math.ceil(ss.length / 300));
+    const avg = (xs: Array<number | null | undefined>) => {
+      const v = xs.filter((x): x is number => typeof x === "number");
+      return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+    };
+    const r1 = (x: number | null, f = 10) => (x === null ? null : Math.round(x * f) / f);
+    const points = [];
+    for (let i = 0; i < ss.length; i += group) {
+      const g = ss.slice(i, i + group);
+      const valve = avg(g.map((s) => s.valve));
+      points.push({
+        t: new Date(g[0].t).toISOString(),
+        actual: r1(avg(g.map((s) => s.actual))),
+        target: r1(avg(g.map((s) => s.setPoint))),
+        valve: valve === null ? null : r1(valve / 100, 100),
+        humidity: r1(avg(g.map((s) => s.humidity)), 1),
+      });
+    }
+    const withBoth = ss.filter((s) => s.actual !== null && s.setPoint !== null);
+    const diffs = withBoth.map((s) => s.actual! - s.setPoint!);
+    const valves = ss.filter((s) => s.valve !== null);
+    const reg = regulationJson(samples, name, hours);
+    return {
+      room: roomKey(name),
+      hours,
+      points,
+      stats: {
+        inBand: diffs.length ? r1(diffs.filter((d) => Math.abs(d) <= 0.5).length / diffs.length, 100) : null,
+        maxOver: diffs.length ? r1(Math.max(0, ...diffs)) : null,
+        maxUnder: diffs.length ? r1(Math.max(0, ...diffs.map((d) => -d))) : null,
+        valveOnShare: valves.length ? r1(valves.filter((s) => s.valve! > 5).length / valves.length, 100) : null,
+      },
+      verdict: reg.verdict,
+      findings: reg.findings,
+    };
+  };
+
   const aiSummary = () => {
     const d = deps.ai.data;
     const last = d.log.filter((e) => !e.trigger.startsWith("Chat")).at(-1);
@@ -83,7 +131,7 @@ export function createApi(deps: ApiDeps) {
 
   const body = (b: unknown): Record<string, any> => (b && typeof b === "object" ? (b as Record<string, any>) : {});
 
-  async function route(method: string, path: string, rawBody: unknown, device: string): Promise<unknown> {
+  async function route(method: string, path: string, rawBody: unknown, device: string, query = new URLSearchParams()): Promise<unknown> {
     const b = body(rawBody);
     const parts = path.replace(/^\/api\/v1\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
 
@@ -108,6 +156,10 @@ export function createApi(deps: ApiDeps) {
       await ready();
       const room = roomById(parts[1]);
       if (method === "GET" && parts.length === 2) return { ...roomJson(room), today: deps.scheduler.today(room.name) };
+      if (method === "GET" && parts[2] === "history") {
+        const hours = Math.min(168, Math.max(1, Number(query.get("hours")) || 24));
+        return roomHistory(deps.ai.samples, room.name, hours);
+      }
       if (method === "POST" && parts[2] === "target") {
         const t = Number(b.temperature);
         if (!Number.isFinite(t)) throw new ApiError(400, "Bitte eine Temperatur angeben.");
@@ -161,6 +213,9 @@ export function createApi(deps: ApiDeps) {
           ...aiSummary(),
           log,
           next: deps.scheduler.upcoming(24),
+          regulation: heatingRooms(deps.hcu.state)
+            .filter((r) => !r.standalone)
+            .map((r) => ({ roomId: r.id, room: roomKey(r.name), ...regulationJson(deps.ai.samples, r.name, 48), report: undefined })),
           offsets: heatingRooms(deps.hcu.state)
             .filter((r) => !r.standalone)
             .map((r) => {
@@ -257,7 +312,7 @@ export function createApi(deps: ApiDeps) {
     async handle(req: IncomingMessage, res: ServerResponse, rawBody: unknown, device: string): Promise<void> {
       const url = new URL(req.url ?? "/", "http://localhost");
       try {
-        const out = await route(req.method ?? "GET", url.pathname, rawBody, device);
+        const out = await route(req.method ?? "GET", url.pathname, rawBody, device, url.searchParams);
         res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }).end(JSON.stringify(out));
       } catch (e) {
         const status = e instanceof ApiError ? e.status : 400;

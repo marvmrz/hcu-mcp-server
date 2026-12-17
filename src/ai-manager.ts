@@ -6,6 +6,7 @@
  * Temperaturen bleiben in einem festen Bereich, jede Änderung wird mit Begründung protokolliert.
  * Die Regelung selbst bleibt lokal: Fällt die KI aus, läuft der Plan unverändert weiter.
  */
+import { analyzeRegulation, describeRegulation } from "./regulation.js";
 import Anthropic from "@anthropic-ai/sdk";
 import type { BetaMessageParam, BetaTool, BetaToolResultBlockParam } from "@anthropic-ai/sdk/resources/beta/messages/messages.js";
 import { JsonStore } from "./store.js";
@@ -105,6 +106,7 @@ export interface Sample {
   actual: number | null;
   setPoint: number | null;
   valve: number | null;
+  humidity?: number | null;
 }
 
 export interface HistoryData {
@@ -125,11 +127,16 @@ export class History {
         actual: r.actualTemperature,
         setPoint: r.setPointTemperature,
         valve: r.valvePosition ?? (r.heatingOn === null ? null : r.heatingOn ? 100 : 0),
+        humidity: r.humidity ?? null,
       }));
     if (!fresh.length) return;
     const cutoff = now - HISTORY_DAYS * 86_400_000;
     const samples = [...this.store.get().samples.filter((s) => s.t >= cutoff), ...fresh];
     this.store.update({ samples });
+  }
+
+  get samples(): Sample[] {
+    return this.store.get().samples;
   }
 
   /** Stündliche Zusammenfassung eines Raums: Zeit, ist, soll, Ventil-Mittel. */
@@ -166,6 +173,7 @@ So arbeitest du:
 - Halte dich an die Wünsche des Haushalts. Wenn Wünsche und Messwerte sich widersprechen, schreib das in die Zusammenfassung statt hart einzugreifen.
 - Jede Änderung braucht eine kurze, konkrete Begründung mit Messwerten.
 - Temperatur-Offset (Thermostat misst systematisch falsch): Ohne Vergleichsmessung lässt sich das nicht sicher erkennen. Gibt es Vergleichsmessungen mit einer Empfehlung, nenne sie in der Zusammenfassung. Den Offset kannst du nicht selbst setzen, er wird in der Homematic-IP-App in den Einstellungen des Thermostats eingetragen.
+- Regelgüte: Im Zustand steht pro Raum eine Auswertung der letzten 48 Stunden (wie gut das Thermostat sein Soll hält). Auffälligkeiten (zu warm, zu kalt, schwankt) nennst du in der Zusammenfassung mit einer konkreten Empfehlung. Was du über den Heizplan lösen kannst (Vorlauf, Grundtemperatur), machst du in kleinen Schritten. Was nur vor Ort geht (Stellantrieb, Verteiler, Wärmepumpe, Einstellungen in der Homematic-App), empfiehlst du nur.
 - Schließe mit einer Zusammenfassung in 1 bis 3 Sätzen auf Deutsch, für den Haushalt verständlich.`;
 
 const CHAT_PROMPT = `Du bist die Heizungs-Assistenz in der App eines Haushalts (Fußbodenheizung, träge).
@@ -174,9 +182,9 @@ Du kannst den Zustand lesen, den Verlauf ansehen, einen Raum vorübergehend wär
 Ändere nur, worum gebeten wird. Bei dauerhaften Planänderungen sag kurz, was du geändert hast. Weise darauf hin, dass Fußbodenheizung Stunden braucht, wenn das für die Erwartung wichtig ist.
 Markdown (fett, kurze Listen) ist erlaubt, halte Antworten aber knapp.
 
-Reaktionen: Du kannst mit dem Werkzeug react ein Emoji auf die letzte Nachricht setzen, wie in einem Messenger. Sparsam und passend, z. B. 👍 bei Bestätigung oder Dank, 😄 bei einem Witz, 🔥 wenn es wärmer werden soll, 🥶 bei „mir ist kalt“. Nicht bei jeder Nachricht. Eine Textantwort schreibst du trotzdem immer.
-Entscheidungen: In der App gibt es auf der KI-Seite die Liste „Entscheidungen“. Dort steht jede Änderung, die du (im Chat oder im regelmäßigen Durchlauf) machst, mit Zeit und Begründung. Plan- und Temperaturänderungen landen dort automatisch. Bittet die Person, etwas als Entscheidung einzutragen, festzuhalten oder sich zu merken, nimm note_decision (z. B. „Schlafzimmer bleibt bei 16 °C, auch wenn es kühl wirkt“). Ist es ein dauerhafter Wunsch für die Heizung, der künftig beachtet werden soll, nimm add_wish; das wird ebenfalls als Entscheidung eingetragen. Frag nur nach, wenn wirklich unklar ist, was eingetragen werden soll; sonst formuliere es selbst aus dem Gesprächsverlauf.
+Regelung: Im Zustand steht pro Raum, wie gut das Thermostat in den letzten 48 Stunden sein Soll gehalten hat. Fragt jemand, ob die Regelung passt, erkläre das anhand dieser Auswertung und des Verlaufs (get_history) in einfachen Worten und sag, was man tun kann. Bei weniger als einem Tag Messwerten sag ehrlich, dass die Aussage noch vorläufig ist.
 
+Reaktionen: Du kannst mit dem Werkzeug react ein Emoji auf die letzte Nachricht setzen, wie in einem Messenger. Sparsam und passend, z. B. 👍 bei Bestätigung oder Dank, 😄 bei einem Witz, 🔥 wenn es wärmer werden soll, 🥶 bei „mir ist kalt“. Nicht bei jeder Nachricht. Eine Textantwort schreibst du trotzdem immer.
 Wenn eine Nachricht mit „[Reaktion des Nutzers: …]“ endet, hat die Person so auf deine Nachricht reagiert.
 
 Offset (Thermostat misst falsch): Ob ein Raum einen Offset braucht, lässt sich nur mit einem Vergleichsthermometer sicher sagen. Erkläre bei Bedarf so: Thermometer mitten in den Raum auf etwa 1 m Höhe legen, nicht neben das Thermostat, nicht in die Sonne, 15 Minuten warten, dann den Wert schicken. Am besten zweimal zu verschiedenen Tageszeiten, wenn die Heizung gerade nicht hochfährt. Jeden genannten Wert speicherst du mit record_reference. Ab zwei passenden Messungen mit mindestens 0,5 °C Abweichung empfiehlst du einen Offset (positiv, wenn es im Raum wärmer ist als das Thermostat anzeigt). Eintragen muss die Person ihn in der Homematic-IP-App in den Einstellungen des Thermostats; du kannst ihn nicht selbst setzen.`;
@@ -347,6 +355,11 @@ export class AiManager {
     return { reply: reply || "Erledigt.", actions: entry.changes.map((c) => ({ summary: `${c.room}: ${c.what}` })), reaction: this.reaction };
   }
 
+  /** Verlauf aller Räume (15-Minuten-Werte, 7 Tage) */
+  get samples(): Sample[] {
+    return this.deps.history.samples;
+  }
+
   private chatTools(): BetaTool[] {
     return [
       ...this.tools(),
@@ -354,30 +367,6 @@ export class AiManager {
         name: "react",
         description: "Setzt ein Emoji als Reaktion auf die letzte Nachricht der Person (wie im Messenger). Sparsam verwenden.",
         input_schema: { type: "object", properties: { emoji: { type: "string", description: "Genau ein Emoji" } }, required: ["emoji"] },
-      },
-      {
-        name: "note_decision",
-        description:
-          "Trägt eine Entscheidung in die Liste „Entscheidungen“ der App ein, ohne etwas an der Heizung zu ändern (z. B. eine Absprache oder Festlegung aus dem Gespräch).",
-        input_schema: {
-          type: "object",
-          properties: {
-            room: { type: "string", description: "Raum oder leer für die ganze Wohnung" },
-            decision: { type: "string", description: "Kurze Überschrift, was entschieden wurde" },
-            reason: { type: "string", description: "Begründung in einem Satz" },
-          },
-          required: ["decision", "reason"],
-        },
-      },
-      {
-        name: "add_wish",
-        description:
-          "Ergänzt die dauerhaften Wünsche des Haushalts, die du künftig bei jeder Regelung beachtest, und trägt das als Entscheidung ein.",
-        input_schema: {
-          type: "object",
-          properties: { wish: { type: "string" }, reason: { type: "string" } },
-          required: ["wish", "reason"],
-        },
       },
       {
         name: "record_reference",
@@ -448,6 +437,13 @@ export class AiManager {
       "",
       "Räume jetzt:",
       ...rooms,
+      "",
+      "Regelgüte der letzten 48 Stunden:",
+      describeRegulation(
+        heatingRooms(state)
+          .filter((r) => !r.standalone)
+          .map((r) => analyzeRegulation(this.deps.history.samples, r.name, 48, this.now())),
+      ) || "- keine Daten",
       "",
       describeSchedule(this.deps.scheduler.data, this.deps.scheduler.status),
       "",
@@ -537,21 +533,6 @@ export class AiManager {
       this.reaction = e;
       return "Reaktion gesetzt.";
     }
-    if (name === "note_decision") {
-      const what = String(a.decision ?? "").trim().slice(0, 120);
-      const why = String(a.reason ?? "").trim().slice(0, 400);
-      if (!what || !why) throw new Error("Entscheidung und Begründung nötig.");
-      entry.changes.push({ room: a.room ? roomKey(String(a.room)) : "Wohnung", what, reason: why });
-      return "Eingetragen.";
-    }
-    if (name === "add_wish") {
-      const wish = String(a.wish ?? "").trim().slice(0, 300);
-      const why = String(a.reason ?? "").trim().slice(0, 400);
-      if (!wish || !why) throw new Error("Wunsch und Begründung nötig.");
-      this.deps.store.update({ wishes: `${this.data.wishes.trim()}\n- ${wish}`.trim().slice(-3000) });
-      entry.changes.push({ room: "Wohnung", what: `Wunsch: ${wish}`, reason: why });
-      return "Wunsch gespeichert und eingetragen.";
-    }
     if (name === "record_reference") {
       const state = this.deps.getState();
       if (!state) throw new Error("Keine Verbindung zur HCU.");
@@ -562,11 +543,6 @@ export class AiManager {
       const refs = [...(this.data.references ?? []), { at: new Date(this.now()).toISOString(), room: roomKey(room.name), thermostat: room.actualTemperature, reference: ref }].slice(-100);
       this.deps.store.update({ references: refs });
       const adv = offsetAdvice(refs, room.name, this.now());
-      entry.changes.push({
-        room: roomKey(room.name),
-        what: `Vergleichsmessung ${ref} °C (Thermostat ${room.actualTemperature} °C)`,
-        reason: adv.recommend !== null ? `Empfehlung: Offset ${adv.recommend > 0 ? "+" : ""}${adv.recommend} °C` : `${adv.count} Messung(en), noch keine Empfehlung`,
-      });
       return (
         `Gespeichert: Thermostat ${room.actualTemperature} °C, Vergleich ${ref} °C. ${adv.count} Messung(en), im Mittel ${adv.mean > 0 ? "+" : ""}${adv.mean} °C, Streuung ${adv.spread} °C. ` +
         (adv.recommend !== null

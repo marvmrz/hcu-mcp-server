@@ -111,6 +111,13 @@ describe("App-API", () => {
     expect((await get("/api/v1/rooms/gibtsnicht")).status).toBe(404);
   });
 
+  it("liefert Verlauf mit Regelgüte", async () => {
+    const r = await get(`/api/v1/rooms/${ROOM_ID}/history?hours=24`);
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ hours: 24, points: [], verdict: null });
+    expect(r.body.stats).toHaveProperty("inBand");
+  });
+
   it("setzt Temperatur und geht zurück auf den Plan", async () => {
     const r = await send("POST", `/api/v1/rooms/${ROOM_ID}/target`, { temperature: 22.5 });
     expect(r.status).toBe(200);

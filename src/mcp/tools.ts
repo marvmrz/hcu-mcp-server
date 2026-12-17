@@ -2,6 +2,7 @@
  * MCP-Werkzeuge. Namen auf Englisch (stabil für Clients), Beschreibungen und
  * Antworten auf Deutsch.
  */
+import { analyzeRegulation, describeRegulation } from "../regulation.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { HcuClient } from "../hcu/client.js";
@@ -442,6 +443,22 @@ export function registerTools(server: McpServer, hcu: HcuClient, opts: ToolOptio
   }
   const ai = opts.ai;
   if (ai) {
+    server.registerTool(
+      "heating_regulation",
+      {
+        title: "Heizung: Regelgüte",
+        description:
+          "Bewertet pro Raum, wie gut das Thermostat sein Soll hält (zu warm, zu kalt, schwankt, gut), aus dem 15-Minuten-Verlauf mit Ist, Soll und Heizanforderung. Mit Hinweisen auf mögliche Ursachen.",
+        inputSchema: { hours: z.number().int().min(4).max(168).default(48) },
+        annotations: READ_ONLY,
+      },
+      async ({ hours }: { hours: number }) => {
+        const rooms = [...new Set(ai.samples.map((s) => s.room))];
+        if (!rooms.length) return text("Noch keine Messwerte aufgezeichnet.");
+        return text(describeRegulation(rooms.map((r) => analyzeRegulation(ai.samples, r, hours))));
+      },
+    );
+
     server.registerTool(
       "ai_manager_status",
       {
