@@ -97,9 +97,16 @@ final class LiveService: HomeService, @unchecked Sendable {
             // Zugangstoken abgelaufen oder Server neu gestartet: einmal erneuern und wiederholen.
             (data, response) = try await authorized(request, forceRefresh: true)
         }
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        var status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if [502, 503, 504].contains(status) {
+            // Server startet gerade neu (z. B. nach einem Update): kurz warten, einmal wiederholen.
+            try await Task.sleep(for: .seconds(3))
+            (data, response) = try await authorized(request, forceRefresh: false)
+            status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        }
         guard (200..<300).contains(status) else {
             if status == 401 { throw ServiceError.signedOut }
+            if status == 502 || status == 504 { throw ServiceError(message: "Die Heizung ist gerade nicht erreichbar, der Server startet vermutlich neu. Bitte gleich nochmal versuchen.") }
             if status == 404 { throw ServiceError(message: "Diese Funktion kennt der Server noch nicht. Ein Update kommt automatisch.") }
             let text = (try? JSONDecoder().decode(APIErrorBody.self, from: data))?.error
             throw ServiceError(message: text ?? "Der Server antwortet mit Fehler \(status).")
