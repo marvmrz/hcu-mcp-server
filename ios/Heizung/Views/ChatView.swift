@@ -6,6 +6,7 @@ struct ChatView: View {
     @State private var input = ""
     @State private var thinking = false
     @State private var confirmClear = false
+    @State private var inputID = UUID()
     @FocusState private var focused: Bool
 
     private let suggestions = ["Mach's im Wohnzimmer zwei Grad wärmer", "Warum ist es im Schlafzimmer so kalt?", "Brauchen wir in einem Raum einen Offset?", "Wir fahren über Silvester weg"]
@@ -81,6 +82,7 @@ struct ChatView: View {
                 TextField("Nachricht an die KI …", text: $input, axis: .vertical)
                     .lineLimit(1...5)
                     .focused($focused)
+                    .id(inputID)
                     .padding(.horizontal, 18).padding(.vertical, 12)
                     .background(Theme.card, in: RoundedRectangle(cornerRadius: 24))
                     .overlay(RoundedRectangle(cornerRadius: 24).stroke(Theme.line))
@@ -97,16 +99,16 @@ struct ChatView: View {
         .background(Theme.background)
     }
 
-    /// iOS übernimmt nach dem Leeren manchmal noch die laufende Autokorrektur bzw. den
-    /// Wortvorschlag und schreibt den alten Text zurück ins Feld. Darum zusätzlich kurz
-    /// danach noch einmal leeren.
+    /// iOS schreibt nach dem Leeren manchmal noch den laufenden Wortvorschlag bzw. die
+    /// Autokorrektur zurück ins Feld. Darum wird das Eingabefeld nach dem Senden komplett
+    /// neu aufgebaut (neue id), damit die Tastatur keinen alten Zustand mehr hat.
     private func clearInput() {
         input = ""
+        inputID = UUID()
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(60))
+            try? await Task.sleep(for: .milliseconds(80))
             input = ""
-            try? await Task.sleep(for: .milliseconds(200))
-            input = ""
+            focused = true
         }
     }
 
