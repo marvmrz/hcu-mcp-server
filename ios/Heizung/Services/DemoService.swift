@@ -138,5 +138,25 @@ actor DemoService: HomeService {
     func saveDisplaySchedule(_ s: DisplaySchedule) async throws { try await pause(); displaySchedule = s }
     func setDisplay(room: String, level: Double) async throws { try await pause(); displayLevels[room] = level }
 
+    func history(room: String, hours: Int) async throws -> RoomHistory {
+        try await pause()
+        // Gedachter Verlauf einer trägen Fußbodenheizung: langsames Aufheizen, leichtes Überschwingen.
+        let step: TimeInterval = hours <= 24 ? 600 : 1800
+        let start = Date().addingTimeInterval(-Double(hours) * 3600)
+        var points: [RoomHistory.Point] = []
+        var actual = 19.6
+        var t = start
+        while t <= .now {
+            let h = Calendar.current.component(.hour, from: t)
+            let target: Double = (16..<22).contains(h) ? 21 : 19
+            let valve: Double = actual < target - 0.2 ? 1 : (actual < target ? 0.4 : 0)
+            actual += (valve * 0.09 - 0.035) * step / 600
+            actual = min(max(actual, 18.4), 21.8)
+            points.append(.init(t: t, actual: (actual * 10).rounded() / 10, target: target, valve: valve, humidity: 45))
+            t.addTimeInterval(step)
+        }
+        return RoomHistory(points: points, stats: .init(inBand: 0.82, maxOver: 0.6, maxUnder: 1.1, valveOnShare: 0.37), verdict: "ok")
+    }
+
     private func pause() async throws { try await Task.sleep(for: .milliseconds(250)) }
 }

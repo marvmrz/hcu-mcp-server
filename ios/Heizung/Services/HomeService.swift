@@ -16,6 +16,7 @@ protocol HomeService: Sendable {
     func presenceSettings() async throws -> PresenceSettings
     func savePresenceSettings(_ s: PresenceSettings) async throws
     func displays() async throws -> DisplayOverview
+    func history(room: String, hours: Int) async throws -> RoomHistory
     func saveDisplaySchedule(_ s: DisplaySchedule) async throws
     func setDisplay(room: String, level: Double) async throws
 }

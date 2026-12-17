@@ -62,6 +62,7 @@ final class LiveService: HomeService, @unchecked Sendable {
     }
 
     func displays() async throws -> DisplayOverview { try await get("displays") }
+    func history(room: String, hours: Int) async throws -> RoomHistory { try await get("rooms/\(escape(room))/history?hours=\(hours)") }
     func saveDisplaySchedule(_ s: DisplaySchedule) async throws {
         let _: Empty = try await send("displays/schedule", method: "PUT", body: s)
     }

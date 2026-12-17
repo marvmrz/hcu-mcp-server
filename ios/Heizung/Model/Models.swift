@@ -173,3 +173,27 @@ struct DisplayInfo: Codable, Equatable, Identifiable {
     var level: Double?
     var id: String { deviceId ?? roomId ?? room }
 }
+
+// MARK: Verlauf pro Raum (Regelung im Blick)
+
+struct RoomHistory: Codable, Equatable {
+    var points: [Point]
+    var stats: Stats?
+    var verdict: String?
+
+    struct Point: Codable, Equatable, Identifiable {
+        var t: Date
+        var actual: Double?
+        var target: Double?
+        var valve: Double?
+        var humidity: Double?
+        var id: Date { t }
+    }
+
+    struct Stats: Codable, Equatable {
+        var inBand: Double?
+        var maxOver: Double?
+        var maxUnder: Double?
+        var valveOnShare: Double?
+    }
+}

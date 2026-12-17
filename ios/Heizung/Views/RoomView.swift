@@ -36,6 +36,8 @@ struct RoomView: View {
                         PlanBar(slots: today)
                     }
 
+                    TrendSection(roomId: roomId)
+
                     RoomDisplaySection(roomId: roomId)
 
                 } else {
