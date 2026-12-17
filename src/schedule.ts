@@ -135,6 +135,10 @@ export interface SchedulerDeps {
   setTemperature: (roomId: string, temperature: number) => Promise<void>;
   timeZone?: string;
   now?: () => Date;
+  /** Wie lange eine Handänderung höchstens gilt (Standard 4 h) */
+  overrideMinutes?: number;
+  /** Wie lange nach Einschalten/Rückkehr in Automatik Abweichungen sofort korrigiert werden (Standard 10 min) */
+  graceMinutes?: number;
   log?: (msg: string) => void;
 }
 
@@ -147,6 +151,13 @@ export interface RoomStatus {
 export class Scheduler {
   /** Zuletzt vom Plan gesetzte Temperatur pro Raum-ID */
   private applied = new Map<string, number>();
+  /** Seit wann eine Handänderung gilt */
+  private overrideSince = new Map<string, number>();
+  /** Bis wann Abweichungen sofort korrigiert werden (nach Einschalten oder Rückkehr in Automatik) */
+  private graceUntil = new Map<string, number>();
+  /** Räume, die beim letzten Durchlauf pausiert waren */
+  private paused = new Set<string>();
+  private enabledAt = 0;
   private timer: NodeJS.Timeout | null = null;
   private lastStatus: RoomStatus[] = [];
   private readonly timeZone: string;
@@ -177,7 +188,9 @@ export class Scheduler {
     if (leadMinutes !== undefined && (leadMinutes < 0 || leadMinutes > 360)) {
       throw new Error("Vorlauf muss zwischen 0 und 360 Minuten liegen.");
     }
-    if (!enabled) this.applied.clear();
+    this.applied.clear();
+    this.overrideSince.clear();
+    if (enabled) this.enabledAt = this.nowMs();
     return this.deps.store.update({ enabled, ...(leadMinutes !== undefined ? { leadMinutes } : {}) });
   }
 
@@ -205,7 +218,10 @@ export class Scheduler {
       this.lastStatus = result;
       return result;
     }
-    const m = minuteOfWeek(this.deps.now?.() ?? new Date(), this.timeZone);
+    const now = this.nowMs();
+    const m = minuteOfWeek(new Date(now), this.timeZone);
+    const graceMs = (this.deps.graceMinutes ?? 10) * 60_000;
+    const overrideMs = (this.deps.overrideMinutes ?? 240) * 60_000;
     const climate = homeClimate(state);
     const homeAway = climate.absenceType && climate.absenceType !== "NOT_ABSENT";
     const rooms = heatingRooms(state).filter((r) => !r.standalone);
@@ -220,26 +236,49 @@ export class Scheduler {
       const skip = this.skipReason(room, homeAway ? climate.absenceType : null);
       if (skip) {
         this.applied.delete(room.id);
+        this.overrideSince.delete(room.id);
+        this.paused.add(room.id);
         result.push({ room: key, status: skip, target });
         continue;
       }
+      if (this.paused.delete(room.id)) this.graceUntil.set(room.id, now + graceMs);
+      // Nach Einschalten oder Rückkehr in Automatik springt die HCU oft noch auf ihr Profil:
+      // solche Sprünge sind keine Handänderung.
+      const inGrace = now < (this.graceUntil.get(room.id) ?? 0) || now < this.enabledAt + graceMs;
       const prev = this.applied.get(room.id);
       const current = room.setPointTemperature;
       if (current === target) {
         this.applied.set(room.id, target);
+        this.overrideSince.delete(room.id);
         result.push({ room: key, status: "nach Plan", target });
-      } else if (prev === target) {
-        // Plan unverändert, aber jemand hat die Temperatur geändert: bis zum nächsten Wechsel respektieren.
-        result.push({ room: key, status: `von Hand auf ${current} °C geändert, gilt bis zum nächsten Wechsel`, target });
-      } else {
-        await this.deps.setTemperature(room.id, target);
-        this.applied.set(room.id, target);
-        this.log(`${key}: ${current ?? "–"} → ${target} °C`);
-        result.push({ room: key, status: `auf ${target} °C gesetzt`, target });
+        continue;
       }
+      if (prev === target && !inGrace) {
+        // Plan unverändert, aber jemand hat die Temperatur geändert: eine Weile respektieren.
+        const since = this.overrideSince.get(room.id) ?? now;
+        this.overrideSince.set(room.id, since);
+        if (now - since < overrideMs) {
+          const left = Math.ceil((overrideMs - (now - since)) / 60_000);
+          result.push({
+            room: key,
+            status: `von Hand auf ${current} °C geändert, gilt bis zum nächsten Wechsel, höchstens noch ${left} Min.`,
+            target,
+          });
+          continue;
+        }
+      }
+      await this.deps.setTemperature(room.id, target);
+      this.applied.set(room.id, target);
+      this.overrideSince.delete(room.id);
+      this.log(`${key}: ${current ?? "–"} → ${target} °C`);
+      result.push({ room: key, status: `auf ${target} °C gesetzt`, target });
     }
     this.lastStatus = result;
     return result;
+  }
+
+  private nowMs(): number {
+    return (this.deps.now?.() ?? new Date()).getTime();
   }
 
   private clamp(room: HeatingRoom, t: number): number {

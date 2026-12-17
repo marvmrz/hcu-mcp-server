@@ -379,7 +379,7 @@ export function registerTools(server: McpServer, hcu: HcuClient, opts: ToolOptio
         description:
           "Legt den Heizplan eines Raums fest (ersetzt den bisherigen). base gilt außerhalb aller Zeiträume, bei Überschneidung gewinnt der erste Zeitraum. " +
           "Aufheizen beginnt automatisch um die Vorlaufzeit früher (Fußbodenheizung ist träge), Absenken pünktlich. " +
-          "Gesteuert werden nur Räume im Modus Automatik; eine Änderung von Hand gilt bis zum nächsten Wechsel im Plan.",
+          "Gesteuert werden nur Räume im Modus Automatik; eine Änderung von Hand gilt bis zum nächsten Wechsel im Plan, höchstens 4 Stunden.",
         inputSchema: {
           room: z.string().describe("Raumname, z. B. 'Wohnzimmer'"),
           base: z.number().describe("Grundtemperatur in °C"),

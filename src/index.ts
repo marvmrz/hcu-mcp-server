@@ -12,7 +12,7 @@ import { TunnelManager } from "./tunnel.js";
 import { applyConfigUpdate, configTemplate } from "./plugin-config.js";
 import { DEFAULT_SCHEDULE, Scheduler, type ScheduleData } from "./schedule.js";
 
-export const VERSION = "0.3.0";
+export const VERSION = "0.3.1";
 
 async function main(): Promise<void> {
   const config = loadConfig();

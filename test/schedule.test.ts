@@ -117,18 +117,42 @@ describe("Scheduler", () => {
     expect(calls).toEqual([]);
   });
 
-  it("setzt die Zieltemperatur, respektiert danach Handänderungen", async () => {
+  it("setzt die Zieltemperatur, respektiert danach Handänderungen höchstens 4 h", async () => {
     let state = makeState({ setPoint: 19 });
-    const { s, calls } = setup(() => state, monday17);
+    let t = new Date("2026-12-21T16:00:00Z").getTime();
+    const { s, calls } = setup(() => state, () => new Date(t));
     s.setRoom("wohnzimmer", living);
     s.setEnabled(true);
     await s.tick();
     expect(calls).toEqual([["g1", 21]]);
+    state = makeState({ setPoint: 21 });
+    t += 15 * 60_000; // nach der Schonfrist
+    await s.tick();
     // jemand dreht am Thermostat
     state = makeState({ setPoint: 22.5 });
     const st = await s.tick();
     expect(calls.length).toBe(1);
     expect(st[0].status).toMatch(/von Hand/);
+    t += 4 * 60 * 60_000; // 4 h später: noch im Abendzeitraum? 16:15 + 4 h = 20:15 Berlin, ja
+    await s.tick();
+    expect(calls).toEqual([["g1", 21], ["g1", 21]]);
+  });
+
+  it("wertet Profilsprung nach Rückkehr in Automatik nicht als Handänderung", async () => {
+    let t = new Date("2026-12-21T16:00:00Z").getTime();
+    let state = makeState({ mode: "MANUAL", setPoint: 21 });
+    const { s, calls } = setup(() => state, () => new Date(t));
+    s.setRoom("Wohnzimmer", { base: 17, periods: [] });
+    s.setEnabled(true);
+    t += 60 * 60_000;
+    await s.tick(); // pausiert (manuell)
+    state = makeState({ setPoint: 17 }); // zurück in Automatik, steht zufällig richtig
+    t += 60_000;
+    await s.tick();
+    state = makeState({ setPoint: 21 }); // HCU springt auf ihr Profil
+    t += 60_000;
+    await s.tick();
+    expect(calls).toEqual([["g1", 17]]);
   });
 
   it("pausiert bei Manuell, Boost und Abwesenheit", async () => {
