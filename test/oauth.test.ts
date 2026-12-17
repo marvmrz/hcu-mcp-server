@@ -143,6 +143,8 @@ describe("Anmeldung", () => {
     const html = await res.text();
     expect(html).toContain("claude.ai");
     expect(html).toContain('name="pin"');
+    // Ohne das Ziel in form-action blockiert Chrome die Weiterleitung nach dem Absenden.
+    expect(res.headers.get("content-security-policy")).toContain("form-action 'self' https://claude.ai");
   });
 
   it("vollständiger Ablauf: PIN, Code, Token, MCP-Zugriff, Refresh", async () => {

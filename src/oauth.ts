@@ -237,7 +237,8 @@ export class OAuthServer {
       res.writeHead(400, { "content-type": "text/html; charset=utf-8" }).end(page("Anmeldung nicht möglich", `<p>${escapeHtml(check.error)}</p>`));
       return;
     }
-    const host = new URL(p.redirect_uri).host;
+    const target = new URL(p.redirect_uri);
+    const host = target.host;
     const hidden = ["response_type", "client_id", "redirect_uri", "code_challenge", "code_challenge_method", "state", "scope", "resource"]
       .filter((k) => p[k] !== undefined)
       .map((k) => `<input type="hidden" name="${k}" value="${escapeHtml(p[k])}">`)
@@ -248,7 +249,8 @@ export class OAuthServer {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
         "x-frame-options": "DENY",
-        "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'",
+        // Chrome prüft form-action auch beim Redirect nach dem Absenden, daher muss das Ziel (z. B. claude.ai) erlaubt sein.
+        "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${target.origin}`,
       })
       .end(
         page(
