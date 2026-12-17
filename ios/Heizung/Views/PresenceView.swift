@@ -12,8 +12,6 @@ struct PresenceView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     ErrorBanner()
                     people
-                    Text("Jede Person meldet nur „zu Hause“, „unterwegs“ oder „auf dem Heimweg“. Es wird kein Standortverlauf gespeichert.")
-                        .font(.footnote).foregroundStyle(Theme.secondary)
 
                     SectionTitle(title: "Dieses iPhone")
                     thisPhone
@@ -21,15 +19,11 @@ struct PresenceView: View {
                     if let settings {
                         SectionTitle(title: "Regeln für die KI")
                         rules(settings)
-                        Text("Kein Boost: Bei Fußbodenheizung hebt die KI früh und sanft an, statt kurz voll aufzudrehen.")
-                            .font(.footnote).foregroundStyle(Theme.secondary)
                     }
 
                     SectionTitle(title: "Zugang")
                     VStack(alignment: .leading, spacing: 10) {
                         Text(model.deviceName ?? "Dieses iPhone").font(.headline)
-                        Text("Der Zugang liegt im Schlüsselbund dieses iPhones, die App öffnet sich nur mit Face ID.")
-                            .font(.footnote).foregroundStyle(Theme.secondary)
                         Button("Abmelden", role: .destructive) { model.signOut() }.font(.callout.weight(.semibold))
                     }
                     .card(padding: 16)

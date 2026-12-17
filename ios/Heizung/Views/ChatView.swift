@@ -19,8 +19,6 @@ struct ChatView: View {
                     if model.chat.isEmpty {
                         VStack(spacing: 8) {
                             Image(systemName: "sparkles").font(.title).foregroundStyle(Theme.accent).accessibilityHidden(true)
-                            Text("Frag die KI oder sag ihr, was sie ändern soll. Sie hält sich an die gleichen Grenzen wie die Automatik.")
-                                .font(.subheadline).foregroundStyle(Theme.secondary).multilineTextAlignment(.center)
                         }
                         .padding(.vertical, 30)
                     }

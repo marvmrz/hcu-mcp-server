@@ -10,8 +10,6 @@ struct ModesView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("Modi gelten für die ganze Wohnung. Der Heizplan im Server ist der Grundplan, die KI passt ihn an.")
-                        .font(.subheadline).foregroundStyle(Theme.secondary)
                     ErrorBanner()
 
                     if let home = model.home {
@@ -43,12 +41,6 @@ struct ModesView: View {
                             .card(padding: 16)
                         }
 
-                        if home.vacation.active {
-                            Text("Die KI heizt am Rückreisetag rechtzeitig wieder hoch.")
-                                .font(.footnote).foregroundStyle(Theme.cool)
-                                .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                                .background(Theme.coolSoft, in: RoundedRectangle(cornerRadius: 14))
-                        }
                     }
                 }
                 .padding(20)

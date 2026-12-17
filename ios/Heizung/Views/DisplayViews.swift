@@ -128,8 +128,6 @@ struct DisplayScheduleView: View {
         }
         .padding(.horizontal, 16)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 18))
-        Text("Von Hand geschaltet gilt bis zum nächsten Wechsel im Zeitplan.")
-            .font(.footnote).foregroundStyle(Theme.secondary)
         SectionTitle(title: "Zeitplan")
     }
 
@@ -227,10 +225,6 @@ struct RoomDisplaySection: View {
                         }
                         Slider(value: Binding(get: { level }, set: { set($0) }), in: 0...1, step: 0.1)
                             .accessibilityLabel("Display-Helligkeit")
-                        if let s = schedule, s.enabled, s.rooms.contains(roomId) {
-                            Text("Zeitplan: aus ab \(s.offAt), an Mo–Fr \(s.onWeekday), Sa/So \(s.onWeekend). Von Hand gesetzt gilt bis zum nächsten Wechsel.")
-                                .font(.footnote).foregroundStyle(Theme.secondary)
-                        }
                     }
                     .card()
                 }

@@ -114,8 +114,6 @@ struct HomeView: View {
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Noch kein Bereich \(category.label)").font(.headline)
-                Text("Sobald solche Geräte in der HCU angelernt sind, erscheinen sie hier: in der Übersicht, im jeweiligen Raum und für die KI. Was die KI damit tun darf, gibst du pro Bereich frei.")
-                    .font(.subheadline).foregroundStyle(Theme.secondary)
             }
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)

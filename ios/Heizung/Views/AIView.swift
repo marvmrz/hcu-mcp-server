@@ -98,8 +98,6 @@ struct AIView: View {
                         }
                         .padding(.horizontal, 16)
                         .background(Theme.card, in: RoundedRectangle(cornerRadius: 18))
-                        Text("Sag der KI im Chat, was ein Thermometer im Raum zeigt (z. B. „Im Bad zeigt das Thermometer 19,5“). Nach ein paar Messungen empfiehlt sie einen Offset. Einstellen musst du ihn in der Homematic IP App am Thermostat.")
-                            .font(.footnote).foregroundStyle(Theme.secondary)
                     }
 
                     VStack(alignment: .leading, spacing: 4) {

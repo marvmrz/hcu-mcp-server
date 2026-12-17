@@ -38,10 +38,6 @@ struct RoomView: View {
 
                     RoomDisplaySection(roomId: roomId)
 
-                    Text("Licht, Rollläden und Klima kommen hier als eigene Abschnitte dazu, sobald der Raum solche Geräte hat.")
-                        .font(.footnote).foregroundStyle(Theme.secondary)
-                        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(style: StrokeStyle(lineWidth: 2, dash: [6, 5])).foregroundStyle(Theme.line))
                 } else {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 200)
                 }
