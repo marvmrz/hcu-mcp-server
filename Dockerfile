@@ -32,7 +32,7 @@ LABEL de.eq3.hmip.plugin.metadata=\
 '{\
   "pluginId": "io.github.marvmrz.hcu-mcp",\
   "issuer": "marvmrz",\
-  "version": "0.2.0",\
+  "version": "0.2.2",\
   "hcuMinVersion": "1.4.7",\
   "scope": "CLOUD",\
   "friendlyName": { "de": "Claude MCP (Heizung)", "en": "Claude MCP (heating)" },\
@@ -40,6 +40,6 @@ LABEL de.eq3.hmip.plugin.metadata=\
     "de": "Stellt die Heizung und weitere Funktionen der HCU als MCP-Server für Claude bereit (Port 8420), optional mit Cloudflare-Tunnel.",\
     "en": "Exposes heating and other HCU functions as an MCP server for Claude (port 8420)."\
   },\
-  "changelog": "0.2.0\n- Fernzugriff über Cloudflare-Tunnel\n- Anmeldung per PIN (OAuth) mit eigenem Zugang pro Gerät\n0.1.0\n- Erste Version: Heizungswerkzeuge",\
+  "changelog": "0.2.2\n- Tunnel-Token darf als ganze Befehlszeile eingefügt werden\n- Relais-Thermostate (WGT + MMR) in der Übersicht\n0.2.0\n- Fernzugriff über Cloudflare-Tunnel\n- Anmeldung per PIN (OAuth) mit eigenem Zugang pro Gerät\n0.1.0\n- Erste Version: Heizungswerkzeuge",\
   "logsEnabled": true\
 }'

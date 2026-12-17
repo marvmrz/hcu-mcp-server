@@ -99,7 +99,9 @@ export function applyConfigUpdate(
     notes.push("Neue PIN erzeugt, alle Verbindungen wurden abgemeldet.");
   }
   if (typeof props.tunnelToken === "string" && props.tunnelToken.trim()) {
-    const t = props.tunnelToken.trim();
+    // Akzeptiert auch die ganze Befehlszeile aus dem Cloudflare-Dashboard und nimmt nur den Token heraus.
+    const raw = props.tunnelToken.trim();
+    const t = raw.split(/\s+/).reverse().find((w) => w.startsWith("eyJ")) ?? raw;
     patch.tunnelToken = t.toLowerCase() === "aus" ? "" : t;
     notes.push(patch.tunnelToken ? "Tunnel-Token gespeichert, Tunnel startet." : "Tunnel entfernt.");
   }

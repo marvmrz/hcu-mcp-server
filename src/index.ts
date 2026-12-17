@@ -11,7 +11,7 @@ import { JsonStore } from "./store.js";
 import { TunnelManager } from "./tunnel.js";
 import { applyConfigUpdate, configTemplate } from "./plugin-config.js";
 
-export const VERSION = "0.2.1";
+export const VERSION = "0.2.2";
 
 async function main(): Promise<void> {
   const config = loadConfig();
