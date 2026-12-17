@@ -1,0 +1,25 @@
+# Baut bei einem Versions-Tag (z. B. v0.1.0) das HCU-Plugin und hängt es an ein GitHub-Release.
+# So braucht niemand Docker auf dem eigenen Rechner.
+name: Plugin bauen
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - name: Image bauen und packen
+        run: ./scripts/build-plugin.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hcu-plugin
+          path: hcu-mcp-*.tar.gz
+      - if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v3
+        with:
+          files: hcu-mcp-*.tar.gz

@@ -1,0 +1,7 @@
+node_modules
+dist
+test
+*.tar.gz
+authtoken.txt
+.mcp-secret
+.git

@@ -1,0 +1,7 @@
+node_modules/
+dist/
+*.tar.gz
+authtoken.txt
+*.token
+.env
+.mcp-secret
