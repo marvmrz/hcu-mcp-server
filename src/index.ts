@@ -14,10 +14,11 @@ import { DEFAULT_SCHEDULE, Scheduler, type ScheduleData } from "./schedule.js";
 import { Updater } from "./update/updater.js";
 import { DEFAULT_PRESENCE, Presence, type PresenceData } from "./presence.js";
 import { createApi } from "./api.js";
+import { DEFAULT_DISPLAYS, DisplayScheduler, type DisplayData } from "./displays.js";
 import { HeatingService, findRoom } from "./heating.js";
 import { AiManager, DEFAULT_AI, History, type AiData, type HistoryData } from "./ai-manager.js";
 
-export const VERSION = "0.6.1";
+export const VERSION = "0.6.2";
 /** Version des Plugin-Images (vom Loader gesetzt); ohne Loader gleich der App-Version */
 const IMAGE_VERSION = process.env.HCU_IMAGE_VERSION ?? VERSION;
 
@@ -85,6 +86,13 @@ async function main(): Promise<void> {
   });
   ai.start();
 
+  const displays = new DisplayScheduler({
+    store: new JsonStore<DisplayData>(join(config.dataDir, "displays.json"), DEFAULT_DISPLAYS),
+    hcu,
+    timeZone: process.env.HCU_TIMEZONE ?? "Europe/Berlin",
+  });
+  displays.start();
+
   const updater: Updater = new Updater({
     dataDir: config.dataDir,
     currentVersion: VERSION,
@@ -109,7 +117,7 @@ async function main(): Promise<void> {
       secret: settings.get().mcpSecret,
       oauth,
       createServer,
-      api: createApi({ hcu, scheduler, ai, presence, updater }),
+      api: createApi({ hcu, scheduler, ai, presence, updater, displays }),
       health: () => ({ ok: true, hcuConnected: hcu.isReady, tunnel: tunnel.status, version: VERSION, image: IMAGE_VERSION, update: updater.status.result, ai: aiHealth(ai) }),
     });
     tunnel.configure(settings.get().tunnelToken);
@@ -120,6 +128,7 @@ async function main(): Promise<void> {
 
   const shutdown = async () => {
     updater.stop();
+    displays.stop();
     ai.stop();
     scheduler.stop();
     tunnel.stop();

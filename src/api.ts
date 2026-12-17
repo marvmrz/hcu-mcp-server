@@ -9,6 +9,7 @@ import { roomKey, type Scheduler } from "./schedule.js";
 import type { AiManager } from "./ai-manager.js";
 import type { Presence, PresenceState } from "./presence.js";
 import type { Updater } from "./update/updater.js";
+import { listDisplays, type DisplayScheduler } from "./displays.js";
 
 export interface ApiDeps {
   hcu: HcuClient;
@@ -16,6 +17,7 @@ export interface ApiDeps {
   ai: AiManager;
   presence: Presence;
   updater?: Updater;
+  displays?: DisplayScheduler;
 }
 
 export class ApiError extends Error {
@@ -189,6 +191,47 @@ export function createApi(deps: ApiDeps) {
         const patch: Record<string, number> = {};
         for (const k of ["dropC", "waitMin", "preheatKm"]) if (b[k] !== undefined) patch[k] = Number(b[k]);
         return deps.presence.updateSettings(patch);
+      }
+    }
+
+    if (parts[0] === "displays" && deps.displays) {
+      await ready();
+      const all = listDisplays(deps.hcu.state);
+      const toJson = () => {
+        const sch = deps.displays!.schedule;
+        const rooms = heatingRooms(deps.hcu.state);
+        return {
+          schedule: {
+            ...sch,
+            rooms: sch.rooms.map((n) => rooms.find((r) => roomKey(r.name).toLowerCase() === n.toLowerCase())?.id ?? n),
+          },
+          displays: listDisplays(deps.hcu.state).map(({ roomId, room, deviceId, level }) => ({ roomId, room, deviceId, level })),
+          supported: all.length > 0,
+        };
+      };
+      if (method === "GET" && parts.length === 1) return toJson();
+      if (method === "PUT" && parts[1] === "schedule") {
+        const patch: Record<string, unknown> = {};
+        for (const k of ["enabled", "offAt", "onWeekday", "onWeekend", "dayLevel"]) if (b[k] !== undefined) patch[k] = b[k];
+        if (Array.isArray(b.rooms)) {
+          const rooms = heatingRooms(deps.hcu.state);
+          patch.rooms = b.rooms.map((x: string) => {
+            const r = rooms.find((y) => y.id === x) ?? rooms.find((y) => roomKey(y.name).toLowerCase() === String(x).trim().toLowerCase());
+            if (!r) throw new ApiError(400, `Raum ${x} gibt es nicht.`);
+            return roomKey(r.name);
+          });
+        }
+        deps.displays.update(patch as any);
+        await deps.displays.tick();
+        return toJson();
+      }
+      if (method === "POST" && parts[1]) {
+        const d = all.find((x) => x.roomId === parts[1] || x.deviceId === parts[1]);
+        if (!d) throw new ApiError(404, "In diesem Raum gibt es kein Display.");
+        const level = Number(b.level);
+        if (!Number.isFinite(level)) throw new ApiError(400, "Bitte eine Helligkeit zwischen 0 und 1 angeben.");
+        await deps.displays.setLevel(d, level);
+        return { ok: true, level };
       }
     }
 
