@@ -17,6 +17,17 @@ struct AIView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 ErrorBanner()
+                NavigationLink { ChatView() } label: {
+                    HStack {
+                        Text("Sag der KI, was du möchtest …").foregroundStyle(Theme.secondary)
+                        Spacer()
+                        Image(systemName: "arrow.up").font(.callout.weight(.bold)).foregroundStyle(.white)
+                            .frame(width: 36, height: 36).background(Theme.accent, in: Circle())
+                    }
+                    .padding(.leading, 18).padding(.trailing, 6).frame(height: 48)
+                    .background(Theme.card, in: Capsule())
+                    .overlay(Capsule().stroke(Theme.line))
+                }
                 if let o = overview {
                     Toggle(isOn: Binding(get: { o.enabled }, set: setEnabled)) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -101,18 +112,6 @@ struct AIView: View {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 200)
                 }
 
-                NavigationLink { ChatView() } label: {
-                    HStack {
-                        Text("Sag der KI, was du möchtest …").foregroundStyle(Theme.secondary)
-                        Spacer()
-                        Image(systemName: "arrow.up").font(.callout.weight(.bold)).foregroundStyle(.white)
-                            .frame(width: 36, height: 36).background(Theme.accent, in: Circle())
-                    }
-                    .padding(.leading, 18).padding(.trailing, 6).frame(height: 48)
-                    .background(Theme.card, in: Capsule())
-                    .overlay(Capsule().stroke(Theme.line))
-                }
-                .padding(.top, 6)
             }
             .padding(20)
         }
