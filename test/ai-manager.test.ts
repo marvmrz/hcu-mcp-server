@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JsonStore } from "../src/store.js";
 import { DEFAULT_SCHEDULE, Scheduler, type ScheduleData } from "../src/schedule.js";
-import { AiManager, DEFAULT_AI, History, describeAiLog, type AiData, type HistoryData } from "../src/ai-manager.js";
+import { AiManager, DEFAULT_AI, History, describeAiLog, offsetAdvice, type AiData, type HistoryData } from "../src/ai-manager.js";
 import type { SystemState } from "../src/hcu/state.js";
 
 const state = {
@@ -119,5 +119,45 @@ describe("KI-Manager", () => {
     const { ai } = setup([]);
     expect(() => ai.update({ intervalMinutes: 5 })).toThrow(/Abstand/);
     expect(() => ai.update({ minTemperature: 24 })).toThrow(/Temperaturbereich/);
+  });
+
+  it("Chat: setzt Emoji-Reaktion und gibt Nutzer-Reaktionen weiter", async () => {
+    const { ai, requests } = setup([toolUse("react", { emoji: "👍" }), done("Gern!")]);
+    const r = await ai.chat(
+      [
+        { role: "user", text: "Mach Bad wärmer" },
+        { role: "assistant", text: "Erledigt.", reaction: "❤️" },
+        { role: "user", text: "Danke" },
+      ],
+      "iPhone",
+    );
+    expect(r.reply).toBe("Gern!");
+    expect(r.reaction).toBe("👍");
+    expect(requests[0].messages[1].content).toMatch(/\[Reaktion des Nutzers: ❤️\]/);
+    const r2 = await (setup([done("Hallo")]).ai.chat([{ role: "user", text: "Hi" }], "iPhone"));
+    expect(r2.reaction).toBeNull();
+  });
+
+  it("Chat: speichert Vergleichsmessungen und empfiehlt Offset", async () => {
+    const { ai, advance } = setup([
+      toolUse("record_reference", { room: "Bad", temperature: 19.4 }),
+      done("Notiert."),
+      toolUse("record_reference", { room: "bad", temperature: 19.5 }),
+      done("Empfehlung -1."),
+    ]);
+    await ai.chat([{ role: "user", text: "Thermometer zeigt 19,4" }], "iPhone");
+    advance(6 * 3600_000);
+    await ai.chat([{ role: "user", text: "jetzt 19,5" }], "iPhone");
+    expect(ai.data.references).toHaveLength(2);
+    expect(offsetAdvice(ai.data.references!, "Bad ", new Date("2026-12-18T12:00:00Z").getTime()).recommend).toBe(-1);
+  });
+
+  it("Offset-Empfehlung erst ab zwei passenden Messungen und 0,5 °C", () => {
+    const at = new Date().toISOString();
+    const m = (t: number, r: number) => ({ at, room: "Bad", thermostat: t, reference: r });
+    expect(offsetAdvice([m(20, 21)], "Bad").recommend).toBeNull();
+    expect(offsetAdvice([m(20, 21), m(21, 22.2)], "Bad").recommend).toBe(1);
+    expect(offsetAdvice([m(20, 20.2), m(21, 21.3)], "Bad").recommend).toBeNull();
+    expect(offsetAdvice([m(20, 22), m(21, 20)], "Bad").recommend).toBeNull();
   });
 });

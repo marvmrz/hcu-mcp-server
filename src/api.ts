@@ -6,7 +6,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { HcuClient } from "./hcu/client.js";
 import { HeatingService, findRoom, heatingRooms, homeClimate, type HeatingRoom } from "./heating.js";
 import { roomKey, type Scheduler } from "./schedule.js";
-import type { AiManager } from "./ai-manager.js";
+import { deviceOffset, offsetAdvice, type AiManager } from "./ai-manager.js";
 import type { Presence, PresenceState } from "./presence.js";
 import type { Updater } from "./update/updater.js";
 import { listDisplays, type DisplayScheduler } from "./displays.js";
@@ -161,6 +161,12 @@ export function createApi(deps: ApiDeps) {
           ...aiSummary(),
           log,
           next: deps.scheduler.upcoming(24),
+          offsets: heatingRooms(deps.hcu.state)
+            .filter((r) => !r.standalone)
+            .map((r) => {
+              const adv = offsetAdvice(d.references ?? [], r.name);
+              return { roomId: r.id, room: roomKey(r.name), current: deviceOffset(deps.hcu.state, r.devices.map((x) => x.id)), measurements: adv.count, difference: adv.count ? adv.mean : null, recommend: adv.recommend };
+            }),
         };
       }
       if (method === "POST" && parts[1] === "enabled") {
@@ -174,7 +180,11 @@ export function createApi(deps: ApiDeps) {
       const messages = Array.isArray(b.messages) ? b.messages : [];
       const clean = messages
         .filter((m: any) => (m?.role === "user" || m?.role === "assistant") && typeof m?.text === "string")
-        .map((m: any) => ({ role: m.role as "user" | "assistant", text: String(m.text).slice(0, 4000) }));
+        .map((m: any) => ({
+          role: m.role as "user" | "assistant",
+          text: String(m.text).slice(0, 4000),
+          reaction: typeof m.reaction === "string" && m.reaction ? String(m.reaction).slice(0, 16) : undefined,
+        }));
       return await deps.ai.chat(clean, device);
     }
 

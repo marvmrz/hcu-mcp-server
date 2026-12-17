@@ -18,7 +18,7 @@ import { DEFAULT_DISPLAYS, DisplayScheduler, type DisplayData } from "./displays
 import { HeatingService, findRoom } from "./heating.js";
 import { AiManager, DEFAULT_AI, History, type AiData, type HistoryData } from "./ai-manager.js";
 
-export const VERSION = "0.6.3";
+export const VERSION = "0.6.4";
 /** Version des Plugin-Images (vom Loader gesetzt); ohne Loader gleich der App-Version */
 const IMAGE_VERSION = process.env.HCU_IMAGE_VERSION ?? VERSION;
 

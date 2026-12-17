@@ -50,6 +50,39 @@ export interface AiData {
   wishes: string;
   log: AiLogEntry[];
   lastRunAt: number;
+  /** Vergleichsmessungen mit einem separaten Thermometer, um einen Offset zu erkennen */
+  references?: Reference[];
+}
+
+export interface Reference {
+  at: string;
+  room: string;
+  /** Was das Thermostat in dem Moment gemessen hat */
+  thermostat: number;
+  /** Was das Vergleichsthermometer zeigte */
+  reference: number;
+}
+
+/** Empfehlung aus den Vergleichsmessungen eines Raums (letzte 30 Tage). */
+export function offsetAdvice(refs: Reference[], room: string, now = Date.now()): { count: number; mean: number; spread: number; recommend: number | null } {
+  const rs = refs.filter((r) => r.room.toLowerCase() === roomKey(room).toLowerCase() && now - Date.parse(r.at) < 30 * 86_400_000);
+  if (!rs.length) return { count: 0, mean: 0, spread: 0, recommend: null };
+  const diffs = rs.map((r) => r.reference - r.thermostat);
+  const mean = Math.round((diffs.reduce((a, b) => a + b, 0) / diffs.length) * 10) / 10;
+  const spread = Math.round((Math.max(...diffs) - Math.min(...diffs)) * 10) / 10;
+  // Erst ab 2 Messungen, die zueinander passen, und einer Abweichung ab 0,5 °C
+  const recommend = rs.length >= 2 && spread <= 1 && Math.abs(mean) >= 0.5 ? Math.round(mean * 2) / 2 : null;
+  return { count: rs.length, mean, spread, recommend };
+}
+
+/** Am Thermostat eingestellter Offset eines Raums (z. B. HmIP-WGTC Kanal 3), sonst null. */
+export function deviceOffset(state: SystemState, deviceIds: string[]): number | null {
+  for (const id of deviceIds) {
+    for (const ch of Object.values((state.devices[id]?.functionalChannels ?? {}) as Record<string, any>)) {
+      if (/^WALL_MOUNTED_THERMOSTAT/.test(ch?.functionalChannelType ?? "") && typeof ch.temperatureOffset === "number") return ch.temperatureOffset;
+    }
+  }
+  return null;
 }
 
 export const DEFAULT_AI: AiData = {
@@ -132,12 +165,19 @@ So arbeitest du:
 - Typische Anpassungen: Vorlauf verlängern, wenn ein Raum zum Beginn eines Zeitraums deutlich zu kalt ist; verkürzen, wenn er schon lange vorher zu warm ist. Grundtemperatur senken, wenn ein Raum dauerhaft über dem Soll liegt und das unerwünscht ist.
 - Halte dich an die Wünsche des Haushalts. Wenn Wünsche und Messwerte sich widersprechen, schreib das in die Zusammenfassung statt hart einzugreifen.
 - Jede Änderung braucht eine kurze, konkrete Begründung mit Messwerten.
+- Temperatur-Offset (Thermostat misst systematisch falsch): Ohne Vergleichsmessung lässt sich das nicht sicher erkennen. Gibt es Vergleichsmessungen mit einer Empfehlung, nenne sie in der Zusammenfassung. Den Offset kannst du nicht selbst setzen, er wird in der Homematic-IP-App in den Einstellungen des Thermostats eingetragen.
 - Schließe mit einer Zusammenfassung in 1 bis 3 Sätzen auf Deutsch, für den Haushalt verständlich.`;
 
 const CHAT_PROMPT = `Du bist die Heizungs-Assistenz in der App eines Haushalts (Fußbodenheizung, träge).
 Antworte kurz, freundlich und auf Deutsch, in ganzen Sätzen ohne Fachjargon.
 Du kannst den Zustand lesen, den Verlauf ansehen, einen Raum vorübergehend wärmer oder kälter stellen und den Heizplan ändern.
-Ändere nur, worum gebeten wird. Bei dauerhaften Planänderungen sag kurz, was du geändert hast. Weise darauf hin, dass Fußbodenheizung Stunden braucht, wenn das für die Erwartung wichtig ist.`;
+Ändere nur, worum gebeten wird. Bei dauerhaften Planänderungen sag kurz, was du geändert hast. Weise darauf hin, dass Fußbodenheizung Stunden braucht, wenn das für die Erwartung wichtig ist.
+Markdown (fett, kurze Listen) ist erlaubt, halte Antworten aber knapp.
+
+Reaktionen: Du kannst mit dem Werkzeug react ein Emoji auf die letzte Nachricht setzen, wie in einem Messenger. Sparsam und passend, z. B. 👍 bei Bestätigung oder Dank, 😄 bei einem Witz, 🔥 wenn es wärmer werden soll, 🥶 bei „mir ist kalt“. Nicht bei jeder Nachricht. Eine Textantwort schreibst du trotzdem immer.
+Wenn eine Nachricht mit „[Reaktion des Nutzers: …]“ endet, hat die Person so auf deine Nachricht reagiert.
+
+Offset (Thermostat misst falsch): Ob ein Raum einen Offset braucht, lässt sich nur mit einem Vergleichsthermometer sicher sagen. Erkläre bei Bedarf so: Thermometer mitten in den Raum auf etwa 1 m Höhe legen, nicht neben das Thermostat, nicht in die Sonne, 15 Minuten warten, dann den Wert schicken. Am besten zweimal zu verschiedenen Tageszeiten, wenn die Heizung gerade nicht hochfährt. Jeden genannten Wert speicherst du mit record_reference. Ab zwei passenden Messungen mit mindestens 0,5 °C Abweichung empfiehlst du einen Offset (positiv, wenn es im Raum wärmer ist als das Thermostat anzeigt). Eintragen muss die Person ihn in der Homematic-IP-App in den Einstellungen des Thermostats; du kannst ihn nicht selbst setzen.`;
 
 export interface AiManagerDeps {
   store: JsonStore<AiData>;
@@ -157,6 +197,8 @@ export interface AiManagerDeps {
 
 export class AiManager {
   private timer: NodeJS.Timeout | null = null;
+  /** Emoji-Reaktion des laufenden Chats */
+  private reaction: string | null = null;
   private running: Promise<AiLogEntry> | null = null;
   private readonly timeZone: string;
 
@@ -279,27 +321,48 @@ export class AiManager {
    * Chat aus der App: Claude beantwortet Fragen und darf mit denselben Grenzen
    * den Plan ändern oder einen Raum vorübergehend wärmer/kälter stellen.
    */
-  async chat(history: Array<{ role: "user" | "assistant"; text: string }>, device: string): Promise<{ reply: string; actions: Array<{ summary: string }> }> {
+  async chat(
+    history: Array<{ role: "user" | "assistant"; text: string; reaction?: string }>,
+    device: string,
+  ): Promise<{ reply: string; actions: Array<{ summary: string }>; reaction: string | null }> {
     const state = this.deps.getState();
     if (!state) throw new Error("Keine Verbindung zur HCU.");
     if (!this.hasKey) throw new Error("Kein Claude-API-Schlüssel hinterlegt (HCUweb > Plugin-Einstellungen).");
     const turns = history.filter((m) => m.text?.trim()).slice(-20);
     if (!turns.length || turns.at(-1)!.role !== "user") throw new Error("Die letzte Nachricht muss von dir sein.");
     const entry: AiLogEntry = { at: new Date(this.now()).toISOString(), trigger: `Chat (${device})`, summary: "", changes: [] };
+    const withReaction = (m: { text: string; reaction?: string }) =>
+      m.reaction ? `${m.text}\n[Reaktion des Nutzers: ${m.reaction}]` : m.text;
     const messages: BetaMessageParam[] = turns.map((m, i) => ({
       role: m.role,
-      content: i === 0 && m.role === "user" ? `${this.briefing(state)}\n\n---\nNachricht von ${device}:\n${m.text}` : m.text,
+      content: i === 0 && m.role === "user" ? `${this.briefing(state)}\n\n---\nNachricht von ${device}:\n${m.text}` : withReaction(m),
     }));
+    this.reaction = null;
     if (messages[0].role !== "user") messages.unshift({ role: "user", content: this.briefing(state) });
     const reply = await this.loop(CHAT_PROMPT, messages, this.chatTools(), entry);
     entry.summary = reply.slice(0, 300) || "Chat";
     if (entry.changes.length) this.deps.store.update({ log: [...this.data.log, entry].slice(-200) });
-    return { reply: reply || "Erledigt.", actions: entry.changes.map((c) => ({ summary: `${c.room}: ${c.what}` })) };
+    return { reply: reply || "Erledigt.", actions: entry.changes.map((c) => ({ summary: `${c.room}: ${c.what}` })), reaction: this.reaction };
   }
 
   private chatTools(): BetaTool[] {
     return [
       ...this.tools(),
+      {
+        name: "react",
+        description: "Setzt ein Emoji als Reaktion auf die letzte Nachricht der Person (wie im Messenger). Sparsam verwenden.",
+        input_schema: { type: "object", properties: { emoji: { type: "string", description: "Genau ein Emoji" } }, required: ["emoji"] },
+      },
+      {
+        name: "record_reference",
+        description:
+          "Speichert eine Vergleichsmessung: Was ein separates Thermometer im Raum gerade zeigt. Daraus ergibt sich, ob das Thermostat einen Offset braucht. Gibt die bisherige Auswertung zurück.",
+        input_schema: {
+          type: "object",
+          properties: { room: { type: "string" }, temperature: { type: "number", description: "Wert des Vergleichsthermometers in °C" } },
+          required: ["room", "temperature"],
+        },
+      },
       {
         name: "set_room_target",
         description: "Stellt einen Raum vorübergehend auf eine Temperatur (gilt bis zum nächsten Wechsel im Plan, höchstens 4 Stunden).",
@@ -330,7 +393,20 @@ export class AiManager {
       .map(
         (r) =>
           `- ${roomKey(r.name)}: ist ${r.actualTemperature ?? "–"} °C, soll ${r.setPointTemperature ?? "–"} °C, Ventil ${r.valvePosition ?? "–"} %, ` +
-          `Luftfeuchte ${r.humidity ?? "–"} %, Modus ${r.controlMode ?? "–"}${r.boost ? ", Boost" : ""}`,
+          `Luftfeuchte ${r.humidity ?? "–"} %, Modus ${r.controlMode ?? "–"}${r.boost ? ", Boost" : ""}` +
+          (() => {
+            const off = deviceOffset(state, r.devices.map((d) => d.id));
+            const adv = offsetAdvice(this.data.references ?? [], r.name, this.now());
+            const parts = [off !== null ? `Offset am Thermostat ${off} °C` : null];
+            if (adv.count) {
+              parts.push(
+                `${adv.count} Vergleichsmessung(en), Raum im Mittel ${adv.mean > 0 ? "+" : ""}${adv.mean} °C gegenüber Thermostat` +
+                  (adv.recommend !== null ? `, Empfehlung Offset ${adv.recommend > 0 ? "+" : ""}${adv.recommend} °C` : ", noch keine Empfehlung"),
+              );
+            }
+            const t = parts.filter(Boolean).join("; ");
+            return t ? `, ${t}` : "";
+          })(),
       );
     const recent = this.data.log
       .slice(-5)
@@ -428,6 +504,33 @@ export class AiManager {
     if (name === "get_history") {
       const hours = Math.min(168, Math.max(1, Number(a.hours) || 24));
       return this.deps.history.hourly(String(a.room ?? ""), hours, this.timeZone, this.now());
+    }
+    if (name === "react") {
+      const e = String(a.emoji ?? "").trim();
+      if (!e || [...e].length > 4) throw new Error("Bitte genau ein Emoji.");
+      this.reaction = e;
+      return "Reaktion gesetzt.";
+    }
+    if (name === "record_reference") {
+      const state = this.deps.getState();
+      if (!state) throw new Error("Keine Verbindung zur HCU.");
+      const room = heatingRooms(state).find((r) => roomKey(r.name).toLowerCase() === roomKey(String(a.room ?? "")).toLowerCase());
+      if (!room || room.actualTemperature === null) throw new Error(`Raum ${a.room} nicht gefunden oder ohne Messwert.`);
+      const ref = Number(a.temperature);
+      if (!(ref > 0 && ref < 40)) throw new Error("Unplausibler Wert.");
+      const refs = [...(this.data.references ?? []), { at: new Date(this.now()).toISOString(), room: roomKey(room.name), thermostat: room.actualTemperature, reference: ref }].slice(-100);
+      this.deps.store.update({ references: refs });
+      const adv = offsetAdvice(refs, room.name, this.now());
+      return (
+        `Gespeichert: Thermostat ${room.actualTemperature} °C, Vergleich ${ref} °C. ${adv.count} Messung(en), im Mittel ${adv.mean > 0 ? "+" : ""}${adv.mean} °C, Streuung ${adv.spread} °C. ` +
+        (adv.recommend !== null
+          ? `Empfehlung: Offset ${adv.recommend > 0 ? "+" : ""}${adv.recommend} °C.`
+          : adv.count < 2
+            ? "Für eine Empfehlung braucht es noch eine Messung zu einer anderen Tageszeit."
+            : Math.abs(adv.mean) < 0.5
+              ? "Abweichung unter 0,5 °C, kein Offset nötig."
+              : "Messungen streuen zu stark, bitte nochmal messen.")
+      );
     }
     if (!reason) throw new Error("Begründung fehlt.");
     if (name === "set_room_lead") {
