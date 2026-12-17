@@ -141,8 +141,17 @@ struct DisplayScheduleView: View {
         }
     }
 
+    /// Nacheinander statt gleichzeitig, damit die HCU nicht mit Anfragen überrollt wird.
     private func setAll(_ list: [DisplayInfo], _ level: Double) {
-        for d in list { setOne(d, level) }
+        for d in list {
+            if let i = overview?.displays.firstIndex(where: { $0.id == d.id }) { overview?.displays[i].level = level }
+        }
+        Task {
+            for d in list {
+                guard let id = d.roomId else { continue }
+                do { try await model.service.setDisplay(room: id, level: level) } catch { model.show(error); return }
+            }
+        }
     }
 
     private func timeRow(_ title: String, key: WritableKeyPath<DisplaySchedule, String>) -> some View {
