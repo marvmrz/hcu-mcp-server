@@ -126,3 +126,28 @@ enum Category: String, CaseIterable, Identifiable {
 
     var available: Bool { self == .all || self == .heating }
 }
+
+// MARK: Display-Licht der Wandthermostate
+
+struct DisplayOverview: Codable, Equatable {
+    var schedule: DisplaySchedule
+    var displays: [DisplayInfo]
+    var supported: Bool?
+}
+
+struct DisplaySchedule: Codable, Equatable {
+    var enabled: Bool
+    var offAt: String
+    var onWeekday: String
+    var onWeekend: String
+    var dayLevel: Double
+    var rooms: [String]
+}
+
+struct DisplayInfo: Codable, Equatable, Identifiable {
+    var roomId: String
+    var room: String
+    var deviceId: String?
+    var level: Double?
+    var id: String { roomId }
+}

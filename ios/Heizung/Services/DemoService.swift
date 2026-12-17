@@ -119,5 +119,17 @@ actor DemoService: HomeService {
     func presenceSettings() async throws -> PresenceSettings { settings }
     func savePresenceSettings(_ s: PresenceSettings) async throws { settings = s }
 
+    private var displaySchedule = DisplaySchedule(enabled: true, offAt: "22:00", onWeekday: "08:00", onWeekend: "10:00", dayLevel: 1, rooms: ["schlaf"])
+    private var displayLevels: [String: Double] = [:]
+
+    func displays() async throws -> DisplayOverview {
+        try await pause()
+        let list = state.rooms.map { DisplayInfo(roomId: $0.id, room: $0.name, deviceId: nil, level: displayLevels[$0.id] ?? 1) }
+        return DisplayOverview(schedule: displaySchedule, displays: list, supported: true)
+    }
+
+    func saveDisplaySchedule(_ s: DisplaySchedule) async throws { try await pause(); displaySchedule = s }
+    func setDisplay(room: String, level: Double) async throws { try await pause(); displayLevels[room] = level }
+
     private func pause() async throws { try await Task.sleep(for: .milliseconds(250)) }
 }

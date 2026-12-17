@@ -60,6 +60,12 @@ final class LiveService: HomeService, @unchecked Sendable {
         let _: Empty = try await send("presence/settings", method: "PUT", body: s)
     }
 
+    func displays() async throws -> DisplayOverview { try await get("displays") }
+    func saveDisplaySchedule(_ s: DisplaySchedule) async throws {
+        let _: Empty = try await send("displays/schedule", method: "PUT", body: s)
+    }
+    func setDisplay(room: String, level: Double) async throws { try await post("displays/\(escape(room))", ["level": level]) }
+
     // MARK: Anfragen
 
     private struct Empty: Decodable {}

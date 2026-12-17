@@ -15,6 +15,9 @@ protocol HomeService: Sendable {
     func reportPresence(_ state: PresenceState) async throws
     func presenceSettings() async throws -> PresenceSettings
     func savePresenceSettings(_ s: PresenceSettings) async throws
+    func displays() async throws -> DisplayOverview
+    func saveDisplaySchedule(_ s: DisplaySchedule) async throws
+    func setDisplay(room: String, level: Double) async throws
 }
 
 struct ServiceError: LocalizedError {

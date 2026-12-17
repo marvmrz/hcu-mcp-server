@@ -36,6 +36,8 @@ struct RoomView: View {
                         PlanBar(slots: today)
                     }
 
+                    RoomDisplaySection(roomId: roomId)
+
                     Text("Licht, Rollläden und Klima kommen hier als eigene Abschnitte dazu, sobald der Raum solche Geräte hat.")
                         .font(.footnote).foregroundStyle(Theme.secondary)
                         .padding(14).frame(maxWidth: .infinity, alignment: .leading)

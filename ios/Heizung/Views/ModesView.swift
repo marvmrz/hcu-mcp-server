@@ -31,6 +31,18 @@ struct ModesView: View {
                         .padding(.horizontal, 16)
                         .background(Theme.card, in: RoundedRectangle(cornerRadius: 18))
 
+                        NavigationLink { DisplayScheduleView() } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Display-Licht").font(.headline).foregroundStyle(Theme.text)
+                                    Text("Thermostat-Displays nachts aus").font(.footnote).foregroundStyle(Theme.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.secondary)
+                            }
+                            .card(padding: 16)
+                        }
+
                         if home.vacation.active {
                             Text("Die KI heizt am Rückreisetag rechtzeitig wieder hoch.")
                                 .font(.footnote).foregroundStyle(Theme.cool)
