@@ -77,6 +77,20 @@ struct AIView: View {
                         .background(Theme.card, in: RoundedRectangle(cornerRadius: 18))
                     }
 
+                    if let offsets = o.offsets, !offsets.isEmpty {
+                        SectionTitle(title: "Offset-Check")
+                        VStack(spacing: 0) {
+                            ForEach(Array(offsets.enumerated()), id: \.offset) { i, c in
+                                OffsetRow(check: c)
+                                if i < offsets.count - 1 { Divider().overlay(Theme.line) }
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 18))
+                        Text("Sag der KI im Chat, was ein Thermometer im Raum zeigt (z. B. „Im Bad zeigt das Thermometer 19,5“). Nach ein paar Messungen empfiehlt sie einen Offset. Einstellen musst du ihn in der Homematic IP App am Thermostat.")
+                            .font(.footnote).foregroundStyle(Theme.secondary)
+                    }
+
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Grenzen der KI").font(.subheadline.weight(.semibold))
                         Text("Heizung: \(Format.temp(o.limits.min))–\(Format.temp(o.limits.max)) °C, höchstens \(Format.temp(o.limits.maxStep)) °C je Schritt. Licht, Rollläden, Klima: noch nicht freigegeben.")
@@ -116,5 +130,42 @@ struct AIView: View {
 
     private func load() async {
         do { overview = try await model.service.ai() } catch { model.show(error) }
+    }
+}
+
+private struct OffsetRow: View {
+    var check: AIOverview.OffsetCheck
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(check.room).font(.subheadline.weight(.semibold))
+                Text(detail).font(.footnote).foregroundStyle(Theme.secondary)
+            }
+            Spacer()
+            if let r = check.recommend, abs(r - (check.current ?? 0)) >= 0.3 {
+                Text("\(r > 0 ? "+" : "")\(Format.temp(r)) °C")
+                    .font(.footnote.weight(.semibold))
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(Theme.accentSoft, in: Capsule())
+                    .foregroundStyle(Theme.accent)
+                    .accessibilityLabel("Empfohlener Offset \(Format.temp(r)) Grad")
+            } else if (check.measurements ?? 0) > 0 {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.home).accessibilityLabel("passt")
+            }
+        }
+        .padding(.vertical, 10)
+    }
+
+    private var detail: String {
+        let n = check.measurements ?? 0
+        var parts = ["Offset jetzt \(Format.temp(check.current ?? 0)) °C"]
+        if n == 0 {
+            parts.append("noch keine Vergleichsmessung")
+        } else {
+            parts.append("\(n) Messung\(n == 1 ? "" : "en")")
+            if let d = check.difference { parts.append("Raum \(d >= 0 ? "+" : "")\(Format.temp(d)) °C zum Thermostat") }
+        }
+        return parts.joined(separator: " · ")
     }
 }

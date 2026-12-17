@@ -73,6 +73,17 @@ struct AIOverview: Codable, Equatable {
     var limits: Limits
     var log: [LogEntry]
     var next: [Planned]
+    var offsets: [OffsetCheck]?
+
+    struct OffsetCheck: Codable, Equatable, Identifiable {
+        var roomId: String?
+        var room: String
+        var current: Double?
+        var measurements: Int?
+        var difference: Double?
+        var recommend: Double?
+        var id: String { roomId ?? room }
+    }
 
     struct Limits: Codable, Equatable { var min: Double; var max: Double; var maxStep: Double }
 

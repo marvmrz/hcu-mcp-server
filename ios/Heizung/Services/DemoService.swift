@@ -87,6 +87,10 @@ actor DemoService: HomeService {
                 .init(time: at(9, 0), room: "Schlafzimmer", change: "Schlafzimmer 17 → 16 °C", reason: "Raum war die letzten Nächte über 18 °C, obwohl 17 °C eingestellt waren."),
                 .init(time: at(12, 0), room: "Wohnzimmer", change: "Wohnzimmer Vorlauf 30 Min früher", reason: "Am Dienstag wurde 21 °C erst um 17:20 erreicht."),
             ],
+            offsets: [
+                .init(roomId: "schlaf", room: "Schlafzimmer", current: 0, measurements: 3, difference: 0.8, recommend: 0.8),
+                .init(roomId: "bad", room: "Bad", current: 0, measurements: 0, difference: nil, recommend: nil),
+            ],
             next: [
                 .init(time: at(14, 30), room: "Wohnzimmer", temperature: 21, reason: "Vorheizen für den Abend, Fußbodenheizung braucht ca. 90 Min."),
                 .init(time: at(22, 0), room: nil, temperature: 19, reason: "Nachtabsenkung der Wohnräume."),
