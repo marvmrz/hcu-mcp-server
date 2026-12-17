@@ -10,8 +10,9 @@ import { OAuthServer, type OAuthData } from "./oauth.js";
 import { JsonStore } from "./store.js";
 import { TunnelManager } from "./tunnel.js";
 import { applyConfigUpdate, configTemplate } from "./plugin-config.js";
+import { DEFAULT_SCHEDULE, Scheduler, type ScheduleData } from "./schedule.js";
 
-export const VERSION = "0.2.3";
+export const VERSION = "0.3.0";
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -33,9 +34,19 @@ async function main(): Promise<void> {
   });
   hcu.start();
 
+  const scheduler = new Scheduler({
+    store: new JsonStore<ScheduleData>(join(config.dataDir, "schedule.json"), DEFAULT_SCHEDULE),
+    getState: () => (hcu.isReady ? hcu.state : null),
+    setTemperature: async (groupId, t) => {
+      await hcu.systemRequest("/hmip/group/heating/setSetPointTemperature", { groupId, setPointTemperature: t });
+    },
+    timeZone: process.env.HCU_TIMEZONE ?? "Europe/Berlin",
+  });
+  scheduler.start();
+
   const createServer = () => {
     const server = new McpServer({ name: "hcu-mcp-server", version: VERSION });
-    registerTools(server, hcu, { allowSecurity: config.allowSecurity });
+    registerTools(server, hcu, { allowSecurity: config.allowSecurity, scheduler });
     return server;
   };
 
@@ -56,6 +67,7 @@ async function main(): Promise<void> {
   }
 
   const shutdown = async () => {
+    scheduler.stop();
     tunnel.stop();
     await hcu.stop();
     process.exit(0);

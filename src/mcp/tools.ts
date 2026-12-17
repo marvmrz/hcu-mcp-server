@@ -6,10 +6,13 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { HcuClient } from "../hcu/client.js";
 import { HeatingService, findRoom, heatingRooms, homeClimate, type HeatingRoom } from "../heating.js";
+import { DAY_KEYS, describeSchedule, roomKey, type RoomSchedule, type Scheduler } from "../schedule.js";
 
 export interface ToolOptions {
   /** Erlaubt hcu_request auch für Alarmanlage, Türschlösser und Garagentore. */
   allowSecurity?: boolean;
+  /** Eigener Heizplan des Servers; ohne ihn gibt es keine heating_schedule_*-Werkzeuge. */
+  scheduler?: Scheduler;
 }
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
@@ -345,4 +348,91 @@ export function registerTools(server: McpServer, hcu: HcuClient, opts: ToolOptio
       return text(`OK (${path})${result ? "\n" + JSON.stringify(result, null, 2) : ""}`);
     }),
   );
+  const scheduler = opts.scheduler;
+  if (scheduler) {
+    const periodSchema = z.object({
+      days: z
+        .union([z.enum(["täglich", "werktags", "wochenende"]), z.array(z.enum(DAY_KEYS)).min(1)])
+        .describe('"täglich", "werktags", "wochenende" oder Liste wie ["mo","mi","fr"]'),
+      from: z.string().describe("Beginn HH:MM"),
+      to: z.string().describe("Ende HH:MM (darf über Mitternacht gehen, z. B. 22:00 bis 06:00)"),
+      temperature: z.number().describe("Temperatur in °C"),
+    });
+
+    server.registerTool(
+      "heating_schedule",
+      {
+        title: "Heizplan: anzeigen",
+        description:
+          "Zeigt den Heizplan des Servers (Zeiträume und Temperaturen pro Raum) und was er gerade in jedem Raum tut. " +
+          "Der Plan ersetzt die Zeitprofile der HCU, die über die Schnittstelle nicht bearbeitbar sind.",
+        inputSchema: {},
+        annotations: READ_ONLY,
+      },
+      wrap(async () => text(describeSchedule(scheduler.data, await scheduler.tick()))),
+    );
+
+    server.registerTool(
+      "heating_schedule_set_room",
+      {
+        title: "Heizplan: Raum festlegen",
+        description:
+          "Legt den Heizplan eines Raums fest (ersetzt den bisherigen). base gilt außerhalb aller Zeiträume, bei Überschneidung gewinnt der erste Zeitraum. " +
+          "Aufheizen beginnt automatisch um die Vorlaufzeit früher (Fußbodenheizung ist träge), Absenken pünktlich. " +
+          "Gesteuert werden nur Räume im Modus Automatik; eine Änderung von Hand gilt bis zum nächsten Wechsel im Plan.",
+        inputSchema: {
+          room: z.string().describe("Raumname, z. B. 'Wohnzimmer'"),
+          base: z.number().describe("Grundtemperatur in °C"),
+          periods: z.array(periodSchema).default([]),
+          leadMinutes: z.number().int().optional().describe("Eigener Vorlauf für diesen Raum in Minuten"),
+        },
+        annotations: WRITE,
+      },
+      wrap(async (args: { room: string; base: number; periods: RoomSchedule["periods"]; leadMinutes?: number }) => {
+        const room = findRoom(hcu.state, args.room);
+        scheduler.setRoom(room.name, { base: args.base, periods: args.periods, leadMinutes: args.leadMinutes });
+        const status = await scheduler.tick();
+        const hint = scheduler.data.enabled ? "" : "\nHinweis: Der Heizplan ist noch AUS (heating_schedule_enable).";
+        const roomOnly = { ...scheduler.data, rooms: { [roomKey(room.name)]: scheduler.data.rooms[roomKey(room.name)] } };
+        return text(describeSchedule(roomOnly, status) + hint);
+      }),
+    );
+
+    server.registerTool(
+      "heating_schedule_remove_room",
+      {
+        title: "Heizplan: Raum entfernen",
+        description: "Nimmt einen Raum aus dem Heizplan. Der Raum behält seine aktuelle Temperatur und folgt danach wieder dem HCU-Profil.",
+        inputSchema: { room: z.string() },
+        annotations: WRITE,
+      },
+      wrap(async ({ room }: { room: string }) => {
+        const name = (() => {
+          try {
+            return findRoom(hcu.state, room).name;
+          } catch {
+            return room;
+          }
+        })();
+        return text(scheduler.removeRoom(name) ? `${roomKey(name)} ist nicht mehr im Heizplan.` : `${roomKey(name)} war nicht im Heizplan.`);
+      }),
+    );
+
+    server.registerTool(
+      "heating_schedule_enable",
+      {
+        title: "Heizplan: ein/aus",
+        description: "Schaltet den Heizplan des Servers ein oder aus und setzt optional den allgemeinen Vorlauf (Minuten, die früher aufgeheizt wird).",
+        inputSchema: {
+          enabled: z.boolean(),
+          leadMinutes: z.number().int().optional().describe("Allgemeiner Vorlauf in Minuten, Standard 90"),
+        },
+        annotations: WRITE,
+      },
+      wrap(async ({ enabled, leadMinutes }: { enabled: boolean; leadMinutes?: number }) => {
+        scheduler.setEnabled(enabled, leadMinutes);
+        return text(describeSchedule(scheduler.data, await scheduler.tick()));
+      }),
+    );
+  }
 }

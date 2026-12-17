@@ -1,0 +1,290 @@
+/**
+ * Eigener Heizplan im Server.
+ *
+ * Die Connect API kann Zeitprofile der HCU nicht bearbeiten, nur Temperaturen setzen.
+ * Deshalb liegt der Zeitplan hier und der Server setzt zu den Zeiten die Solltemperatur.
+ * In der HCU bleibt ein einfaches Grundprofil als Rückfallebene, falls der Server ausfällt.
+ *
+ * Regeln:
+ * - Nur Räume im Modus Automatik werden gesteuert. Manuell heißt: Finger weg.
+ * - Bei Boost, Party, Eco/Abwesenheit oder Urlaub greift der Plan nicht.
+ * - Ändert jemand die Temperatur am Thermostat oder in der App, bleibt das bis zum
+ *   nächsten Wechsel im Plan so.
+ * - Fußbodenheizung ist träge: Aufheizen beginnt um die Vorlaufzeit früher.
+ */
+import { JsonStore } from "./store.js";
+import { heatingRooms, homeClimate, roundToHalf, type HeatingRoom } from "./heating.js";
+import type { SystemState } from "./hcu/state.js";
+
+export const DAY_KEYS = ["mo", "di", "mi", "do", "fr", "sa", "so"] as const;
+export type DayKey = (typeof DAY_KEYS)[number];
+export type DayPreset = "täglich" | "werktags" | "wochenende";
+
+export interface SchedulePeriod {
+  days: DayPreset | DayKey[];
+  /** "HH:MM" */
+  from: string;
+  /** "HH:MM", darf vor from liegen (über Mitternacht) */
+  to: string;
+  temperature: number;
+}
+
+export interface RoomSchedule {
+  /** Temperatur außerhalb aller Zeiträume */
+  base: number;
+  periods: SchedulePeriod[];
+  /** Vorlauf in Minuten für diesen Raum, sonst der allgemeine Wert */
+  leadMinutes?: number;
+}
+
+export interface ScheduleData {
+  enabled: boolean;
+  /** Allgemeiner Vorlauf in Minuten (Fußbodenheizung: 60 bis 120) */
+  leadMinutes: number;
+  /** Schlüssel: Raumname ohne Leerzeichen am Rand */
+  rooms: Record<string, RoomSchedule>;
+}
+
+export const DEFAULT_SCHEDULE: ScheduleData = { enabled: false, leadMinutes: 90, rooms: {} };
+
+const WEEK = 7 * 1440;
+
+export function parseTime(s: string): number {
+  const m = s.trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) throw new Error(`Uhrzeit "${s}" nicht verstanden. Format: HH:MM`);
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h > 24 || min > 59 || (h === 24 && min > 0)) throw new Error(`Uhrzeit "${s}" gibt es nicht.`);
+  return h * 60 + min;
+}
+
+export function expandDays(days: SchedulePeriod["days"]): number[] {
+  if (days === "täglich") return [0, 1, 2, 3, 4, 5, 6];
+  if (days === "werktags") return [0, 1, 2, 3, 4];
+  if (days === "wochenende") return [5, 6];
+  return [...new Set(days.map((d) => DAY_KEYS.indexOf(d)).filter((i) => i >= 0))].sort();
+}
+
+/** Minute der Woche (Montag 00:00 = 0) in der angegebenen Zeitzone. */
+export function minuteOfWeek(date: Date, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  const day = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(get("weekday"));
+  return day * 1440 + Number(get("hour")) * 60 + Number(get("minute"));
+}
+
+function isActive(p: SchedulePeriod, m: number): boolean {
+  const from = parseTime(p.from);
+  let to = parseTime(p.to);
+  if (to <= from) to += 1440;
+  for (const d of expandDays(p.days)) {
+    const start = d * 1440 + from;
+    const end = d * 1440 + to;
+    for (const x of [m, m + WEEK]) if (x >= start && x < end) return true;
+  }
+  return false;
+}
+
+/** Plan-Temperatur ohne Vorlauf: erster passender Zeitraum, sonst Grundtemperatur. */
+export function plannedTemperature(rs: RoomSchedule, m: number): number {
+  return rs.periods.find((p) => isActive(p, m))?.temperature ?? rs.base;
+}
+
+/**
+ * Zieltemperatur mit Vorlauf: Steht innerhalb der Vorlaufzeit eine höhere Temperatur an,
+ * gilt die schon jetzt. Absenken passiert pünktlich.
+ */
+export function targetTemperature(rs: RoomSchedule, m: number, leadMinutes: number): number {
+  let target = plannedTemperature(rs, m);
+  const lead = rs.leadMinutes ?? leadMinutes;
+  for (let ahead = 15; ahead <= lead; ahead += 15) {
+    target = Math.max(target, plannedTemperature(rs, (m + ahead) % WEEK));
+  }
+  if (lead % 15 !== 0) target = Math.max(target, plannedTemperature(rs, (m + lead) % WEEK));
+  return target;
+}
+
+export function validateRoomSchedule(rs: RoomSchedule): void {
+  const check = (t: number, what: string) => {
+    if (!Number.isFinite(t) || t < 5 || t > 30) throw new Error(`${what}: ${t} °C liegt nicht zwischen 5 und 30 °C.`);
+  };
+  check(rs.base, "Grundtemperatur");
+  for (const p of rs.periods) {
+    parseTime(p.from);
+    parseTime(p.to);
+    if (p.from === p.to) throw new Error(`Zeitraum ${p.from}–${p.to} ist leer.`);
+    if (expandDays(p.days).length === 0) throw new Error("Zeitraum ohne Wochentage.");
+    check(p.temperature, `Zeitraum ${p.from}–${p.to}`);
+  }
+  if (rs.leadMinutes !== undefined && (rs.leadMinutes < 0 || rs.leadMinutes > 360)) {
+    throw new Error("Vorlauf muss zwischen 0 und 360 Minuten liegen.");
+  }
+}
+
+export const roomKey = (name: string) => name.trim();
+
+export interface SchedulerDeps {
+  store: JsonStore<ScheduleData>;
+  getState: () => SystemState | null;
+  setTemperature: (roomId: string, temperature: number) => Promise<void>;
+  timeZone?: string;
+  now?: () => Date;
+  log?: (msg: string) => void;
+}
+
+export interface RoomStatus {
+  room: string;
+  status: string;
+  target: number | null;
+}
+
+export class Scheduler {
+  /** Zuletzt vom Plan gesetzte Temperatur pro Raum-ID */
+  private applied = new Map<string, number>();
+  private timer: NodeJS.Timeout | null = null;
+  private lastStatus: RoomStatus[] = [];
+  private readonly timeZone: string;
+
+  constructor(private readonly deps: SchedulerDeps) {
+    this.timeZone = deps.timeZone ?? "Europe/Berlin";
+  }
+
+  get data(): ScheduleData {
+    return this.deps.store.get();
+  }
+
+  get status(): RoomStatus[] {
+    return this.lastStatus;
+  }
+
+  start(intervalMs = 60_000): void {
+    this.stop();
+    this.timer = setInterval(() => void this.tick().catch((e) => this.log(`Fehler: ${e?.message ?? e}`)), intervalMs);
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  setEnabled(enabled: boolean, leadMinutes?: number): ScheduleData {
+    if (leadMinutes !== undefined && (leadMinutes < 0 || leadMinutes > 360)) {
+      throw new Error("Vorlauf muss zwischen 0 und 360 Minuten liegen.");
+    }
+    if (!enabled) this.applied.clear();
+    return this.deps.store.update({ enabled, ...(leadMinutes !== undefined ? { leadMinutes } : {}) });
+  }
+
+  setRoom(name: string, rs: RoomSchedule): ScheduleData {
+    validateRoomSchedule(rs);
+    const rooms = { ...this.data.rooms, [roomKey(name)]: rs };
+    return this.deps.store.update({ rooms });
+  }
+
+  removeRoom(name: string): boolean {
+    const key = roomKey(name);
+    if (!(key in this.data.rooms)) return false;
+    const rooms = { ...this.data.rooms };
+    delete rooms[key];
+    this.deps.store.update({ rooms });
+    return true;
+  }
+
+  /** Ein Durchlauf: setzt, wo nötig, die Solltemperaturen. */
+  async tick(): Promise<RoomStatus[]> {
+    const data = this.data;
+    const state = this.deps.getState();
+    const result: RoomStatus[] = [];
+    if (!data.enabled || !state) {
+      this.lastStatus = result;
+      return result;
+    }
+    const m = minuteOfWeek(this.deps.now?.() ?? new Date(), this.timeZone);
+    const climate = homeClimate(state);
+    const homeAway = climate.absenceType && climate.absenceType !== "NOT_ABSENT";
+    const rooms = heatingRooms(state).filter((r) => !r.standalone);
+
+    for (const [key, rs] of Object.entries(data.rooms)) {
+      const room = rooms.find((r) => roomKey(r.name).toLowerCase() === key.toLowerCase());
+      if (!room) {
+        result.push({ room: key, status: "Raum nicht gefunden", target: null });
+        continue;
+      }
+      const target = this.clamp(room, targetTemperature(rs, m, data.leadMinutes));
+      const skip = this.skipReason(room, homeAway ? climate.absenceType : null);
+      if (skip) {
+        this.applied.delete(room.id);
+        result.push({ room: key, status: skip, target });
+        continue;
+      }
+      const prev = this.applied.get(room.id);
+      const current = room.setPointTemperature;
+      if (current === target) {
+        this.applied.set(room.id, target);
+        result.push({ room: key, status: "nach Plan", target });
+      } else if (prev === target) {
+        // Plan unverändert, aber jemand hat die Temperatur geändert: bis zum nächsten Wechsel respektieren.
+        result.push({ room: key, status: `von Hand auf ${current} °C geändert, gilt bis zum nächsten Wechsel`, target });
+      } else {
+        await this.deps.setTemperature(room.id, target);
+        this.applied.set(room.id, target);
+        this.log(`${key}: ${current ?? "–"} → ${target} °C`);
+        result.push({ room: key, status: `auf ${target} °C gesetzt`, target });
+      }
+    }
+    this.lastStatus = result;
+    return result;
+  }
+
+  private clamp(room: HeatingRoom, t: number): number {
+    const min = room.minTemperature ?? 5;
+    const max = room.maxTemperature ?? 30;
+    return roundToHalf(Math.min(max, Math.max(min, t)));
+  }
+
+  private skipReason(room: HeatingRoom, absence: string | null): string | null {
+    if (absence === "VACATION") return "Pause: Urlaubsmodus";
+    if (absence === "PARTY") return "Pause: Party-Modus";
+    if (absence) return "Pause: Eco/Abwesenheit";
+    if (room.controlMode !== "AUTOMATIC") return "Pause: Raum steht auf Manuell";
+    if (room.boost) return "Pause: Boost läuft";
+    if (room.party) return "Pause: Party-Modus";
+    return null;
+  }
+
+  private log(msg: string): void {
+    (this.deps.log ?? ((s: string) => console.error(`[plan] ${s}`)))(msg);
+  }
+}
+
+const DAY_NAMES_DE = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+
+export function describeDays(days: SchedulePeriod["days"]): string {
+  if (typeof days === "string") return days.charAt(0).toUpperCase() + days.slice(1);
+  return expandDays(days).map((i) => DAY_NAMES_DE[i]).join(", ");
+}
+
+export function describeSchedule(data: ScheduleData, status: RoomStatus[] = []): string {
+  const lines = [
+    `Heizplan ${data.enabled ? "AN" : "AUS"}, Vorlauf ${data.leadMinutes} Minuten (Aufheizen beginnt so viel früher).`,
+  ];
+  const names = Object.keys(data.rooms);
+  if (names.length === 0) lines.push("Noch keine Räume im Plan.");
+  for (const name of names) {
+    const rs = data.rooms[name];
+    const lead = rs.leadMinutes !== undefined ? `, Vorlauf ${rs.leadMinutes} Min.` : "";
+    lines.push(`\n${name}: sonst ${String(rs.base).replace(".", ",")} °C${lead}`);
+    for (const p of rs.periods) {
+      lines.push(`  - ${describeDays(p.days)} ${p.from}–${p.to}: ${String(p.temperature).replace(".", ",")} °C`);
+    }
+    const st = status.find((s) => s.room === name);
+    if (st) lines.push(`  Jetzt: ${st.status}${st.target !== null ? ` (Ziel ${String(st.target).replace(".", ",")} °C)` : ""}`);
+  }
+  return lines.join("\n");
+}
