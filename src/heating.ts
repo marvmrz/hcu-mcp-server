@@ -21,6 +21,10 @@ export interface HeatingRoom {
   valvePosition: number | null;
   /** Schaltausgang (z. B. HmIP-MMR an thermischen Stellantrieben): true = heizt gerade, null = kein Schaltausgang */
   heatingOn: boolean | null;
+  /** CO₂ in ppm (z. B. HmIP-WGTC) */
+  co2: number | null;
+  /** true: Thermostat ohne Heizungsgruppe, nur lesbar */
+  standalone: boolean;
   windowState: string | null;
   controlMode: string | null;
   boost: boolean;
@@ -89,12 +93,14 @@ export function heatingRooms(state: SystemState): HeatingRoom[] {
 
     rooms.push({
       id: group.id,
-      name: group.label || group.id,
+      name: (group.label || group.id).trim(),
       actualTemperature: actual,
       setPointTemperature: num(group.setPointTemperature),
       humidity,
       valvePosition: valves.length ? Math.round(Math.max(...valves) * 100) : null,
       heatingOn: switches.length ? switches.some(Boolean) : null,
+      co2: null,
+      standalone: false,
       windowState: group.windowState ?? null,
       controlMode: group.controlMode ?? null,
       boost: group.boostMode === true,
@@ -106,7 +112,66 @@ export function heatingRooms(state: SystemState): HeatingRoom[] {
       devices,
     });
   }
+  rooms.push(...standaloneThermostats(state));
   return rooms.sort((a, b) => a.name.localeCompare(b.name, "de"));
+}
+
+const isThermostatChannel = (ch: Json) => /^WALL_MOUNTED_THERMOSTAT/.test(ch?.functionalChannelType ?? "");
+
+/**
+ * Wandthermostate, die (noch) in keiner Heizungsgruppe sind. Sie regeln lokal und
+ * werden hier nur lesend als Raum angezeigt, benannt nach ihrem Raum (META-Gruppe).
+ */
+function standaloneThermostats(state: SystemState): HeatingRoom[] {
+  const inHeatingGroup = new Set<string>();
+  for (const g of Object.values(state.groups)) {
+    if (g?.type !== "HEATING") continue;
+    for (const ref of g.channels ?? []) inHeatingGroup.add(ref.deviceId);
+  }
+  const roomOf = new Map<string, string>();
+  for (const g of Object.values(state.groups)) {
+    if (g?.type !== "META") continue;
+    for (const ref of g.channels ?? []) roomOf.set(ref.deviceId, String(g.label ?? "").trim());
+  }
+  const out: HeatingRoom[] = [];
+  for (const d of Object.values(state.devices) as Json[]) {
+    if (!d || inHeatingGroup.has(d.id)) continue;
+    const channels = Object.values(d.functionalChannels ?? {}) as Json[];
+    const th = channels.find(isThermostatChannel);
+    if (!th) continue;
+    const sw = channels.find((c) => c.functionalChannelType === "INTERNAL_SWITCH_CHANNEL");
+    const base: Json = d.functionalChannels?.["0"] ?? {};
+    const valve = num(sw?.valvePosition);
+    out.push({
+      id: d.id,
+      name: roomOf.get(d.id) || d.label || d.id,
+      actualTemperature: num(th.actualTemperature),
+      setPointTemperature: num(th.setPointTemperature),
+      humidity: num(th.humidity),
+      valvePosition: valve === null ? null : Math.round(valve * 100),
+      heatingOn: null,
+      co2: num(th.carbonDioxideConcentration),
+      standalone: true,
+      windowState: null,
+      controlMode: null,
+      boost: false,
+      party: false,
+      minTemperature: null,
+      maxTemperature: null,
+      activeProfile: null,
+      profiles: [],
+      devices: [
+        {
+          id: d.id,
+          name: d.label || d.modelType || d.id,
+          model: d.modelType ?? d.type ?? "",
+          reachable: typeof base.unreach === "boolean" ? !base.unreach : null,
+          lowBattery: typeof base.lowBat === "boolean" ? base.lowBat : null,
+        },
+      ],
+    });
+  }
+  return out;
 }
 
 export function homeClimate(state: SystemState): HomeClimate {
@@ -161,8 +226,20 @@ export class HeatingService {
     return this.hcu.state;
   }
 
+  /** Findet einen Raum, der eine Heizungsgruppe hat (nur die lässt sich über die Connect API steuern). */
+  private groupRoom(query: string): HeatingRoom {
+    const room = findRoom(this.state, query);
+    if (room.standalone) {
+      throw new Error(
+        `${room.name} hat noch keine Heizungsgruppe in der HCU. Das Thermostat regelt lokal und kann deshalb noch nicht ferngesteuert werden. ` +
+          "Bitte in der Homematic IP App für den Raum das Raumklima/Heizen einrichten.",
+      );
+    }
+    return room;
+  }
+
   async setTemperature(roomQuery: string, temperature: number): Promise<{ room: HeatingRoom; temperature: number }> {
-    const room = findRoom(this.state, roomQuery);
+    const room = this.groupRoom(roomQuery);
     const t = roundToHalf(temperature);
     const min = room.minTemperature ?? 5;
     const max = room.maxTemperature ?? 30;
@@ -174,13 +251,13 @@ export class HeatingService {
   }
 
   async setControlMode(roomQuery: string, mode: "AUTOMATIC" | "MANUAL"): Promise<HeatingRoom> {
-    const room = findRoom(this.state, roomQuery);
+    const room = this.groupRoom(roomQuery);
     await this.hcu.systemRequest("/hmip/group/heating/setControlMode", { groupId: room.id, controlMode: mode });
     return room;
   }
 
   async setProfile(roomQuery: string, profile: string): Promise<{ room: HeatingRoom; profile: RoomProfile }> {
-    const room = findRoom(this.state, roomQuery);
+    const room = this.groupRoom(roomQuery);
     const p = profile.trim().toLowerCase();
     const match =
       room.profiles.find((x) => x.index.toLowerCase() === p || x.name.toLowerCase() === p) ??
@@ -194,13 +271,13 @@ export class HeatingService {
   }
 
   async setBoost(roomQuery: string, on: boolean): Promise<HeatingRoom> {
-    const room = findRoom(this.state, roomQuery);
+    const room = this.groupRoom(roomQuery);
     await this.hcu.systemRequest("/hmip/group/heating/setBoost", { groupId: room.id, boost: on });
     return room;
   }
 
   async activateParty(roomQuery: string, temperature: number, endTime: string): Promise<HeatingRoom> {
-    const room = findRoom(this.state, roomQuery);
+    const room = this.groupRoom(roomQuery);
     const t = roundToHalf(temperature);
     if (t < 5 || t > 30) throw new Error("Temperatur muss zwischen 5 und 30 °C liegen.");
     await this.hcu.systemRequest("/hmip/group/heating/activatePartyMode", {

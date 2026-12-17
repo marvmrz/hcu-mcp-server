@@ -76,6 +76,19 @@ describe("Heizungs-Werkzeuge", () => {
     expect(text).toContain("Abwesenheit/Urlaub: keiner");
   });
 
+  it("zeigt Thermostate ohne Heizungsgruppe lesend an und lehnt Steuern verständlich ab", async () => {
+    const { text } = await call("heating_overview");
+    expect(text).toContain("Büro: ist 22,3 °C, soll 20 °C");
+    expect(text).toContain("Ventil 100 %");
+    expect(text).toContain("CO₂ 695 ppm");
+    expect(text).toContain("ohne Heizungsgruppe");
+    const before = fake.requests.length;
+    const r = await call("heating_set_temperature", { room: "Büro", temperature: 21 });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain("noch keine Heizungsgruppe");
+    expect(fake.requests.length).toBe(before);
+  });
+
   it("findet Räume auch über Teilnamen und liefert Details", async () => {
     const { text } = await call("heating_room_details", { room: "wohn" });
     const room = JSON.parse(text);
@@ -98,7 +111,7 @@ describe("Heizungs-Werkzeuge", () => {
   it("meldet unbekannte Räume verständlich", async () => {
     const { text, isError } = await call("heating_set_temperature", { room: "Küche", temperature: 20 });
     expect(isError).toBe(true);
-    expect(text).toContain("Vorhandene Räume: Bad, Wohnzimmer");
+    expect(text).toContain("Vorhandene Räume: Bad, Büro, Wohnzimmer");
   });
 
   it("wählt ein Profil über den Namen", async () => {

@@ -12,6 +12,17 @@ export const ROOM_ID = "group-wohnzimmer";
 export function fixtureState() {
   return {
     devices: {
+      WGTC1: {
+        id: "WGTC1",
+        type: "WALL_MOUNTED_GLASS_THERMOSTAT_CARBON",
+        modelType: "HmIP-WGTC",
+        label: "Glas-Wandthermostat mit CO₂ Sensor",
+        functionalChannels: {
+          "0": { functionalChannelType: "DEVICE_OPERATIONLOCK", unreach: false, lowBat: null },
+          "3": { functionalChannelType: "WALL_MOUNTED_THERMOSTAT_WITH_CARBON_CHANNEL", actualTemperature: 22.3, setPointTemperature: 20, humidity: 48, carbonDioxideConcentration: 695 },
+          "4": { functionalChannelType: "INTERNAL_SWITCH_CHANNEL", heatingValveType: "NORMALLY_CLOSE", valvePosition: 1 },
+        },
+      },
       TRV1: {
         id: "TRV1",
         type: "HEATING_THERMOSTAT_EVO",
@@ -91,6 +102,12 @@ export function fixtureState() {
           { deviceId: "WGT1", channelIndex: 1 },
           { deviceId: "MMR1", channelIndex: 1 },
         ],
+      },
+      "meta-buero": {
+        id: "meta-buero",
+        type: "META",
+        label: "Büro ",
+        channels: [{ deviceId: "WGTC1", channelIndex: 0 }],
       },
       "meta-wohnzimmer": {
         id: "meta-wohnzimmer",

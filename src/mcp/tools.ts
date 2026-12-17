@@ -70,6 +70,8 @@ function roomLine(r: HeatingRoom): string {
     r.boost ? "Boost läuft" : null,
     r.party ? "Party-Modus" : null,
     r.windowState === "OPEN" ? "Fenster offen" : null,
+    r.co2 !== null ? `CO₂ ${r.co2} ppm` : null,
+    r.standalone ? "ohne Heizungsgruppe, nur lesbar" : null,
   ].filter(Boolean);
   const profile = r.profiles.find((p) => p.active)?.name;
   return (
