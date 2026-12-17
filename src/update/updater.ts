@@ -52,8 +52,8 @@ export class Updater {
     return this.deps.repo ?? "marvmrz/hcu-mcp-server";
   }
 
-  /** Erste Prüfung nach 2 Minuten, dann alle 6 Stunden. */
-  start(everyMs = 6 * 3_600_000, firstMs = 120_000): void {
+  /** Erste Prüfung nach 2 Minuten, dann alle 30 Minuten. */
+  start(everyMs = 30 * 60_000, firstMs = 120_000): void {
     this.stop();
     const run = () => {
       if (this.deps.isEnabled()) void this.check(true).catch(() => {});

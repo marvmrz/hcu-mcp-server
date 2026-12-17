@@ -8,12 +8,14 @@ import { HeatingService, findRoom, heatingRooms, homeClimate, type HeatingRoom }
 import { roomKey, type Scheduler } from "./schedule.js";
 import type { AiManager } from "./ai-manager.js";
 import type { Presence, PresenceState } from "./presence.js";
+import type { Updater } from "./update/updater.js";
 
 export interface ApiDeps {
   hcu: HcuClient;
   scheduler: Scheduler;
   ai: AiManager;
   presence: Presence;
+  updater?: Updater;
 }
 
 export class ApiError extends Error {
@@ -188,6 +190,11 @@ export function createApi(deps: ApiDeps) {
         for (const k of ["dropC", "waitMin", "preheatKm"]) if (b[k] !== undefined) patch[k] = Number(b[k]);
         return deps.presence.updateSettings(patch);
       }
+    }
+
+    if (parts[0] === "update" && deps.updater) {
+      if (method === "GET") return { ...deps.updater.status };
+      if (method === "POST") return { result: await deps.updater.check(b.install !== false) };
     }
 
     throw new ApiError(404, "Unbekannte Adresse.");

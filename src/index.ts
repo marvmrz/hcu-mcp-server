@@ -17,7 +17,7 @@ import { createApi } from "./api.js";
 import { HeatingService, findRoom } from "./heating.js";
 import { AiManager, DEFAULT_AI, History, type AiData, type HistoryData } from "./ai-manager.js";
 
-export const VERSION = "0.6.0";
+export const VERSION = "0.6.1";
 /** Version des Plugin-Images (vom Loader gesetzt); ohne Loader gleich der App-Version */
 const IMAGE_VERSION = process.env.HCU_IMAGE_VERSION ?? VERSION;
 
@@ -109,7 +109,7 @@ async function main(): Promise<void> {
       secret: settings.get().mcpSecret,
       oauth,
       createServer,
-      api: createApi({ hcu, scheduler, ai, presence }),
+      api: createApi({ hcu, scheduler, ai, presence, updater }),
       health: () => ({ ok: true, hcuConnected: hcu.isReady, tunnel: tunnel.status, version: VERSION, image: IMAGE_VERSION, update: updater.status.result, ai: aiHealth(ai) }),
     });
     tunnel.configure(settings.get().tunnelToken);
