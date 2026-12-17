@@ -99,11 +99,10 @@ struct UnlockView: View {
 
 struct AppIcon: View {
     var body: some View {
-        Image(systemName: "house.fill")
-            .font(.system(size: 36, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 84, height: 84)
-            .background(Theme.accent, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        Image("Logo")
+            .resizable()
+            .frame(width: 96, height: 96)
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             .accessibilityHidden(true)
     }
 }
