@@ -14,9 +14,18 @@ import { DEFAULT_SCHEDULE, Scheduler, type ScheduleData } from "./schedule.js";
 import { Updater } from "./update/updater.js";
 import { AiManager, DEFAULT_AI, History, type AiData, type HistoryData } from "./ai-manager.js";
 
-export const VERSION = "0.5.0";
+export const VERSION = "0.5.1";
 /** Version des Plugin-Images (vom Loader gesetzt); ohne Loader gleich der App-Version */
 const IMAGE_VERSION = process.env.HCU_IMAGE_VERSION ?? VERSION;
+
+function aiHealth(ai: AiManager) {
+  const last = ai.data.log.at(-1);
+  return {
+    enabled: ai.data.enabled,
+    key: ai.hasKey,
+    lastRun: last ? { at: last.at, ok: !last.error, changes: last.changes.length } : null,
+  };
+}
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -82,7 +91,7 @@ async function main(): Promise<void> {
       secret: settings.get().mcpSecret,
       oauth,
       createServer,
-      health: () => ({ ok: true, hcuConnected: hcu.isReady, tunnel: tunnel.status, version: VERSION, image: IMAGE_VERSION, update: updater.status.result }),
+      health: () => ({ ok: true, hcuConnected: hcu.isReady, tunnel: tunnel.status, version: VERSION, image: IMAGE_VERSION, update: updater.status.result, ai: aiHealth(ai) }),
     });
     tunnel.configure(settings.get().tunnelToken);
     if (!config.installedOnHcu) {
