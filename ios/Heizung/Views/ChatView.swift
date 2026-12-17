@@ -12,9 +12,10 @@ struct ChatView: View {
     private let suggestions = ["Mach's im Wohnzimmer zwei Grad wärmer", "Warum ist es im Schlafzimmer so kalt?", "Brauchen wir in einem Raum einen Offset?", "Wir fahren über Silvester weg"]
 
     var body: some View {
+        VStack(spacing: 0) {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 12) {
+                VStack(spacing: 12) {
                     if model.chat.isEmpty {
                         VStack(spacing: 8) {
                             Image(systemName: "sparkles").font(.title).foregroundStyle(Theme.accent).accessibilityHidden(true)
@@ -26,7 +27,7 @@ struct ChatView: View {
                     ForEach(model.chat) { m in
                         Bubble(message: m, react: { react(m, $0) }, retry: { retry(m) })
                             .id(m.id)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                            .transition(.opacity)
                     }
                     if thinking {
                         TypingIndicator().frame(maxWidth: .infinity, alignment: .leading).id("thinking")
@@ -35,12 +36,17 @@ struct ChatView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
             }
+            .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: model.chat.count) { scrollDown(proxy) }
             .onChange(of: thinking) { scrollDown(proxy) }
+            .onChange(of: focused) { if focused { scrollDown(proxy) } }
             .onAppear { proxy.scrollTo(model.chat.last?.id, anchor: .bottom) }
         }
-        .safeAreaInset(edge: .bottom) { composer }
+        // Eingabefeld unter der Liste (nicht darüber gelegt), damit nichts dahinter verschwindet.
+        composer
+        }
+        .toolbar(.hidden, for: .tabBar)
         .screen("KI-Chat")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -58,8 +64,12 @@ struct ChatView: View {
     }
 
     private func scrollDown(_ proxy: ScrollViewProxy) {
-        withAnimation(.easeOut(duration: 0.25)) {
-            if thinking { proxy.scrollTo("thinking", anchor: .bottom) } else { proxy.scrollTo(model.chat.last?.id, anchor: .bottom) }
+        // Kurz warten, bis die neue Nachricht ausgemessen ist, dann ans Ende scrollen.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(60))
+            withAnimation(.easeOut(duration: 0.25)) {
+                if thinking { proxy.scrollTo("thinking", anchor: .bottom) } else { proxy.scrollTo(model.chat.last?.id, anchor: .bottom) }
+            }
         }
     }
 
