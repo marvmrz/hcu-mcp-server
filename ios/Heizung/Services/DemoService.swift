@@ -101,12 +101,15 @@ actor DemoService: HomeService {
         let last = messages.last?.text.lowercased() ?? ""
         if last.contains("wärmer") || last.contains("waermer") {
             return ChatReply(reply: "Ich stelle das Wohnzimmer von 21 auf 23 °C. Bei der Fußbodenheizung dauert das etwa 3 Stunden. Der Wert gilt bis heute 22 Uhr, danach plane ich wieder selbst.",
-                             actions: [.init(summary: "Wohnzimmer 23 °C bis 22:00")])
+                             actions: [.init(summary: "Wohnzimmer 23 °C bis 22:00")], reaction: "🔥")
         }
         if last.contains("schlaf") {
-            return ChatReply(reply: "Das Schlafzimmer steht auf 16 °C, weil es dort laut Messwerten immer zu warm war. Wärmer wird es vermutlich durch die Nachbarräume.", actions: [])
+            return ChatReply(reply: "Das Schlafzimmer steht auf **16 °C**, weil es dort laut Messwerten immer zu warm war.\n\n**Mögliche Gründe:**\n- Wärme aus den Nachbarräumen\n- Thermostat hängt an einer warmen Wand", actions: [], reaction: "🤔")
         }
-        return ChatReply(reply: "Das ist eine Demo. Mit dem echten Server kann ich dir alles zur Heizung beantworten und Einstellungen ändern.", actions: [])
+        if last.contains("danke") {
+            return ChatReply(reply: "Gern!", actions: [], reaction: "❤️")
+        }
+        return ChatReply(reply: "Das ist eine Demo. Mit dem echten Server kann ich dir alles zur Heizung beantworten und Einstellungen ändern.", actions: [], reaction: nil)
     }
 
     func reportPresence(_ state: PresenceState) async throws {

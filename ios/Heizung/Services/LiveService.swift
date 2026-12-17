@@ -50,8 +50,9 @@ final class LiveService: HomeService, @unchecked Sendable {
     func setAI(enabled: Bool) async throws { try await post("ai/enabled", ["enabled": enabled]) }
 
     func chat(_ messages: [ChatMessage]) async throws -> ChatReply {
-        struct Body: Encodable { var messages: [ChatMessage] }
-        return try await send("chat", method: "POST", body: Body(messages: messages))
+        struct Body: Encodable { var messages: [ChatWireMessage] }
+        let wire = messages.filter { !$0.failed }.suffix(40).map { ChatWireMessage(role: $0.role, text: $0.text, reaction: $0.reaction) }
+        return try await send("chat", method: "POST", body: Body(messages: Array(wire)))
     }
 
     func reportPresence(_ state: PresenceState) async throws { try await post("presence", ["state": state.rawValue]) }

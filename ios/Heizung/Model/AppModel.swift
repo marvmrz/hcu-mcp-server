@@ -17,6 +17,21 @@ final class AppModel {
 
     let presence = PresenceMonitor()
 
+    /// Chatverlauf mit der KI, bleibt beim Schließen der App erhalten (nur auf diesem iPhone).
+    var chat: [ChatMessage] = AppModel.loadChat() {
+        didSet { AppModel.saveChat(chat) }
+    }
+
+    private static func loadChat() -> [ChatMessage] {
+        guard let data = UserDefaults.standard.data(forKey: "chat") else { return [] }
+        return (try? JSONDecoder().decode([ChatMessage].self, from: data)) ?? []
+    }
+
+    private static func saveChat(_ chat: [ChatMessage]) {
+        let data = try? JSONEncoder().encode(Array(chat.suffix(100)))
+        UserDefaults.standard.set(data, forKey: "chat")
+    }
+
     init() {
         if let stored = Keychain.load() {
             phase = .locked
@@ -52,6 +67,7 @@ final class AppModel {
 
     func signOut() {
         Keychain.delete()
+        chat = []
         presence.stop()
         home = nil
         isDemo = false

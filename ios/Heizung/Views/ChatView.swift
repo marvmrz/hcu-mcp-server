@@ -1,41 +1,70 @@
 import SwiftUI
+import UIKit
 
 struct ChatView: View {
     @Environment(AppModel.self) private var model
-    @State private var messages: [ChatMessage] = []
     @State private var input = ""
     @State private var thinking = false
+    @State private var confirmClear = false
     @FocusState private var focused: Bool
 
-    private let suggestions = ["Mach's im Wohnzimmer zwei Grad wärmer", "Warum ist es im Schlafzimmer so kalt?", "Wir fahren über Silvester weg"]
+    private let suggestions = ["Mach's im Wohnzimmer zwei Grad wärmer", "Warum ist es im Schlafzimmer so kalt?", "Brauchen wir in einem Raum einen Offset?", "Wir fahren über Silvester weg"]
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(spacing: 10) {
-                    if messages.isEmpty {
-                        Text("Frag die KI oder sag ihr, was sie ändern soll. Sie hält sich an die gleichen Grenzen wie die Automatik.")
-                            .font(.subheadline).foregroundStyle(Theme.secondary).padding(.vertical, 20)
+                LazyVStack(spacing: 12) {
+                    if model.chat.isEmpty {
+                        VStack(spacing: 8) {
+                            Image(systemName: "sparkles").font(.title).foregroundStyle(Theme.accent).accessibilityHidden(true)
+                            Text("Frag die KI oder sag ihr, was sie ändern soll. Sie hält sich an die gleichen Grenzen wie die Automatik.")
+                                .font(.subheadline).foregroundStyle(Theme.secondary).multilineTextAlignment(.center)
+                        }
+                        .padding(.vertical, 30)
                     }
-                    ForEach(messages) { m in Bubble(message: m).id(m.id) }
+                    ForEach(model.chat) { m in
+                        Bubble(message: m, react: { react(m, $0) }, retry: { retry(m) })
+                            .id(m.id)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                     if thinking {
-                        HStack { ProgressView(); Text("denkt nach …").font(.footnote).foregroundStyle(Theme.secondary); Spacer() }.id("thinking")
+                        TypingIndicator().frame(maxWidth: .infinity, alignment: .leading).id("thinking")
                     }
                 }
-                .padding(20)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
             }
-            .onChange(of: messages.count) {
-                withAnimation { proxy.scrollTo(messages.last?.id, anchor: .bottom) }
-            }
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: model.chat.count) { scrollDown(proxy) }
+            .onChange(of: thinking) { scrollDown(proxy) }
+            .onAppear { proxy.scrollTo(model.chat.last?.id, anchor: .bottom) }
         }
         .safeAreaInset(edge: .bottom) { composer }
-        .screen("Mit der KI sprechen")
+        .screen("KI-Chat")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { confirmClear = true } label: { Image(systemName: "square.and.pencil") }
+                    .accessibilityLabel("Neuer Chat")
+                    .disabled(model.chat.isEmpty || thinking)
+            }
+        }
+        .confirmationDialog("Chat leeren?", isPresented: $confirmClear, titleVisibility: .visible) {
+            Button("Neuer Chat", role: .destructive) { withAnimation { model.chat = [] } }
+        } message: {
+            Text("Der bisherige Verlauf auf diesem iPhone wird gelöscht. Was die KI geändert hat, bleibt.")
+        }
+    }
+
+    private func scrollDown(_ proxy: ScrollViewProxy) {
+        withAnimation(.easeOut(duration: 0.25)) {
+            if thinking { proxy.scrollTo("thinking", anchor: .bottom) } else { proxy.scrollTo(model.chat.last?.id, anchor: .bottom) }
+        }
     }
 
     private var composer: some View {
         VStack(spacing: 10) {
-            if messages.isEmpty {
+            if model.chat.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(suggestions, id: \.self) { s in
@@ -48,21 +77,19 @@ struct ChatView: View {
                     .padding(.horizontal, 16)
                 }
             }
-            HStack(spacing: 8) {
-                TextField("Sag der KI, was du möchtest …", text: $input, axis: .vertical)
-                    .lineLimit(1...4)
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField("Nachricht an die KI …", text: $input, axis: .vertical)
+                    .lineLimit(1...5)
                     .focused($focused)
                     .padding(.horizontal, 18).padding(.vertical, 12)
                     .background(Theme.card, in: RoundedRectangle(cornerRadius: 24))
                     .overlay(RoundedRectangle(cornerRadius: 24).stroke(Theme.line))
-                    .submitLabel(.send)
-                    .onSubmit { send(input) }
                 Button { send(input) } label: {
                     Image(systemName: "arrow.up").font(.headline).foregroundStyle(.white)
-                        .frame(width: 48, height: 48).background(Theme.accent, in: Circle())
+                        .frame(width: 48, height: 48).background(canSend ? Theme.accent : Theme.secondary.opacity(0.4), in: Circle())
                 }
                 .accessibilityLabel("Senden")
-                .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || thinking)
+                .disabled(!canSend)
             }
             .padding(.horizontal, 16)
         }
@@ -70,48 +97,194 @@ struct ChatView: View {
         .background(Theme.background)
     }
 
+    private var canSend: Bool { !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !thinking }
+
     private func send(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, !thinking else { return }
         input = ""
-        messages.append(ChatMessage(role: .user, text: t))
+        withAnimation { model.chat.append(ChatMessage(role: .user, text: t)) }
+        ask()
+    }
+
+    private func retry(_ failed: ChatMessage) {
+        model.chat.removeAll { $0.id == failed.id }
+        ask()
+    }
+
+    private func ask() {
+        guard let userId = model.chat.last(where: { $0.role == .user })?.id else { return }
         thinking = true
-        let history = messages
+        let history = model.chat
         Task {
             defer { thinking = false }
             do {
                 let reply = try await model.service.chat(history)
-                messages.append(ChatMessage(role: .assistant, text: reply.reply, actions: reply.actions?.map(\.summary) ?? []))
+                if let r = reply.reaction, !r.isEmpty, let i = model.chat.firstIndex(where: { $0.id == userId }) {
+                    withAnimation(.spring(duration: 0.35, bounce: 0.5)) { model.chat[i].reaction = r }
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    try? await Task.sleep(for: .milliseconds(350))
+                }
+                withAnimation {
+                    model.chat.append(ChatMessage(role: .assistant, text: reply.reply, actions: reply.actions?.map(\.summary) ?? []))
+                }
                 if !(reply.actions ?? []).isEmpty { await model.refresh() }
             } catch {
-                messages.append(ChatMessage(role: .assistant, text: "Das hat nicht geklappt: \(error.localizedDescription)"))
+                withAnimation {
+                    model.chat.append(ChatMessage(role: .assistant, text: "Das hat nicht geklappt: \(error.localizedDescription)", failed: true))
+                }
             }
         }
+    }
+
+    private func react(_ m: ChatMessage, _ emoji: String?) {
+        guard let i = model.chat.firstIndex(where: { $0.id == m.id }) else { return }
+        withAnimation(.spring(duration: 0.35, bounce: 0.5)) { model.chat[i].reaction = emoji }
+        if emoji != nil { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
     }
 }
 
 private struct Bubble: View {
     var message: ChatMessage
+    var react: (String?) -> Void
+    var retry: () -> Void
+
+    private static let emojis = ["👍", "❤️", "😂", "🔥", "🙏", "👎"]
 
     var body: some View {
         let mine = message.role == .user
-        HStack {
-            if mine { Spacer(minLength: 40) }
-            VStack(alignment: .leading, spacing: 8) {
-                Text(message.text)
-                ForEach(message.actions, id: \.self) { a in
-                    Label(a, systemImage: "checkmark.circle.fill")
-                        .font(.footnote.weight(.medium))
-                        .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Theme.background, in: RoundedRectangle(cornerRadius: 12))
-                        .foregroundStyle(Theme.text)
+        HStack(alignment: .bottom) {
+            if mine { Spacer(minLength: 48) }
+            VStack(alignment: mine ? .trailing : .leading, spacing: 4) {
+                content(mine)
+                    .overlay(alignment: mine ? .bottomLeading : .bottomTrailing) {
+                        if let r = message.reaction {
+                            Text(r).font(.system(size: 16))
+                                .padding(.horizontal, 6).padding(.vertical, 3)
+                                .background(Theme.card, in: Capsule())
+                                .overlay(Capsule().stroke(Theme.background, lineWidth: 2))
+                                .offset(x: mine ? -10 : 10, y: 14)
+                                .transition(.scale.combined(with: .opacity))
+                                .accessibilityLabel("Reaktion \(r)")
+                        }
+                    }
+                    .padding(.bottom, message.reaction == nil ? 0 : 12)
+                    .contextMenu {
+                        if !mine && !message.failed {
+                            ControlGroup {
+                                ForEach(Self.emojis, id: \.self) { e in
+                                    Button(e) { react(message.reaction == e ? nil : e) }
+                                }
+                            }
+                        }
+                        Button { UIPasteboard.general.string = message.text } label: { Label("Kopieren", systemImage: "doc.on.doc") }
+                        if message.reaction != nil && !mine {
+                            Button { react(nil) } label: { Label("Reaktion entfernen", systemImage: "xmark") }
+                        }
+                    }
+                    .onTapGesture(count: 2) { if !mine && !message.failed { react(message.reaction == "👍" ? nil : "👍") } }
+                Text(Format.time(message.date)).font(.caption2).foregroundStyle(Theme.secondary).padding(.horizontal, 6)
+            }
+            if !mine { Spacer(minLength: 48) }
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ mine: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            MarkdownText(text: message.text)
+            ForEach(message.actions, id: \.self) { a in
+                Label(a, systemImage: "checkmark.circle.fill")
+                    .font(.footnote.weight(.medium))
+                    .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.background, in: RoundedRectangle(cornerRadius: 12))
+                    .foregroundStyle(Theme.text)
+            }
+            if message.failed {
+                Button("Nochmal versuchen", action: retry).font(.footnote.weight(.semibold))
+            }
+        }
+        .font(.subheadline)
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(mine ? Theme.accent : (message.failed ? Theme.accentSoft : Theme.card), in: RoundedRectangle(cornerRadius: 18))
+        .foregroundStyle(mine ? .white : Theme.text)
+        .tint(mine ? .white : Theme.accent)
+    }
+}
+
+/// Zeigt das Markdown der KI an: Absätze, **fett**, *kursiv*, Listen und Überschriften.
+struct MarkdownText: View {
+    var text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, b in
+                switch b {
+                case .heading(let s):
+                    inline(s).font(.subheadline.weight(.bold))
+                case .bullet(let s, let marker):
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(marker).monospacedDigit()
+                        inline(s).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                case .paragraph(let s):
+                    inline(s)
                 }
             }
-            .font(.subheadline)
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .background(mine ? Theme.accent : Theme.card, in: RoundedRectangle(cornerRadius: 18))
-            .foregroundStyle(mine ? .white : Theme.text)
-            if !mine { Spacer(minLength: 40) }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .textSelection(.enabled)
+    }
+
+    private enum Block { case heading(String), bullet(String, String), paragraph(String) }
+
+    private var blocks: [Block] {
+        var out: [Block] = []
+        var para: [String] = []
+        func flush() { if !para.isEmpty { out.append(.paragraph(para.joined(separator: "\n"))); para = [] } }
+        for raw in text.components(separatedBy: "\n") {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty { flush(); continue }
+            if line.hasPrefix("#") {
+                flush(); out.append(.heading(line.drop(while: { $0 == "#" }).trimmingCharacters(in: .whitespaces)))
+            } else if line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("• ") {
+                flush(); out.append(.bullet(String(line.dropFirst(2)), "•"))
+            } else if let dot = line.firstIndex(of: "."), line[..<dot].allSatisfy(\.isNumber), !line[..<dot].isEmpty,
+                      line[line.index(after: dot)...].hasPrefix(" ") {
+                flush(); out.append(.bullet(String(line[line.index(dot, offsetBy: 2)...]), String(line[...dot])))
+            } else {
+                para.append(line)
+            }
+        }
+        flush()
+        return out
+    }
+
+    private func inline(_ s: String) -> Text {
+        let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        if let a = try? AttributedString(markdown: s, options: opts) { return Text(a) }
+        return Text(s)
+    }
+}
+
+private struct TypingIndicator: View {
+    @State private var phase = 0
+
+    var body: some View {
+        HStack(spacing: 5) {
+            ForEach(0..<3) { i in
+                Circle().fill(Theme.secondary).frame(width: 7, height: 7)
+                    .opacity(phase == i ? 1 : 0.35)
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 14)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 18))
+        .accessibilityLabel("KI denkt nach")
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(350))
+                withAnimation(.easeInOut(duration: 0.2)) { phase = (phase + 1) % 3 }
+            }
         }
     }
 }

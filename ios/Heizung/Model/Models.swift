@@ -98,14 +98,25 @@ struct ChatMessage: Codable, Equatable, Identifiable {
     var role: Role
     var text: String
     var actions: [String] = []
+    /// Emoji-Reaktion auf diese Nachricht (von der KI auf deine, von dir auf ihre).
+    var reaction: String? = nil
+    var date = Date()
+    var failed = false
     var id = UUID()
+}
 
-    enum CodingKeys: String, CodingKey { case role, text }
+/// Was an den Server geht: nur Rolle, Text und Reaktion.
+struct ChatWireMessage: Encodable {
+    var role: ChatMessage.Role
+    var text: String
+    var reaction: String?
 }
 
 struct ChatReply: Codable {
     var reply: String
     var actions: [Action]?
+    /// Emoji, das die KI auf deine letzte Nachricht setzt.
+    var reaction: String?
     struct Action: Codable { var summary: String }
 }
 
