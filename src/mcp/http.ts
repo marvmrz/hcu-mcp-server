@@ -3,6 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { OAuthServer } from "../oauth.js";
+import type { Api } from "../api.js";
 
 export interface HttpOptions {
   port: number;
@@ -13,6 +14,8 @@ export interface HttpOptions {
   oauth?: OAuthServer;
   createServer: () => McpServer;
   health: () => Record<string, unknown>;
+  /** JSON-Schnittstelle für die App unter /api/v1 */
+  api?: Api;
   log?: (msg: string) => void;
 }
 
@@ -20,6 +23,15 @@ function safeEqual(a: string, b: string): boolean {
   const ab = Buffer.from(a);
   const bb = Buffer.from(b);
   return ab.length === bb.length && timingSafeEqual(ab, bb);
+}
+
+/** Gerätename zum Zugang: OAuth-Gerät, "Heimnetz" beim festen Schlüssel, sonst null. */
+export function deviceFor(req: IncomingMessage, secret: string, oauth?: OAuthServer): string | null {
+  const auth = req.headers.authorization ?? "";
+  if (!auth.startsWith("Bearer ")) return null;
+  const presented = auth.slice(7).trim();
+  if (safeEqual(presented, secret)) return "Heimnetz";
+  return oauth?.accessInfo(presented)?.device ?? null;
 }
 
 /** Erlaubt den Zugang per "Authorization: Bearer <secret>" oder über den Pfad /mcp/<secret>. */
@@ -58,6 +70,17 @@ export function startHttpServer(opts: HttpOptions): Promise<Server> {
     try {
       if (path === "/health") return send(res, 200, opts.health());
       if (opts.oauth && (await opts.oauth.handle(req, res))) return;
+      if (opts.api && (path === "/api/v1" || path.startsWith("/api/v1/"))) {
+        const device = deviceFor(req, opts.secret, opts.oauth);
+        if (!device) {
+          const headers: Record<string, string> = { "content-type": "application/json" };
+          if (opts.oauth) headers["www-authenticate"] = `Bearer resource_metadata="${opts.oauth.resourceMetadataUrl(req)}"`;
+          res.writeHead(401, headers).end(JSON.stringify({ error: "Bitte neu anmelden." }));
+          return;
+        }
+        const body = req.method === "POST" || req.method === "PUT" ? await readJson(req) : undefined;
+        return await opts.api.handle(req, res, body, device);
+      }
       if (!(path === "/mcp" || path.startsWith("/mcp/"))) return send(res, 404, { error: "not found" });
       if (!isAuthorized(req, opts.secret, opts.oauth)) {
         const headers: Record<string, string> = { "content-type": "application/json" };

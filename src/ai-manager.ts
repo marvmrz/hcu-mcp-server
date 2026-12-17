@@ -134,6 +134,11 @@ So arbeitest du:
 - Jede Änderung braucht eine kurze, konkrete Begründung mit Messwerten.
 - Schließe mit einer Zusammenfassung in 1 bis 3 Sätzen auf Deutsch, für den Haushalt verständlich.`;
 
+const CHAT_PROMPT = `Du bist die Heizungs-Assistenz in der App eines Haushalts (Fußbodenheizung, träge).
+Antworte kurz, freundlich und auf Deutsch, in ganzen Sätzen ohne Fachjargon.
+Du kannst den Zustand lesen, den Verlauf ansehen, einen Raum vorübergehend wärmer oder kälter stellen und den Heizplan ändern.
+Ändere nur, worum gebeten wird. Bei dauerhaften Planänderungen sag kurz, was du geändert hast. Weise darauf hin, dass Fußbodenheizung Stunden braucht, wenn das für die Erwartung wichtig ist.`;
+
 export interface AiManagerDeps {
   store: JsonStore<AiData>;
   history: History;
@@ -142,6 +147,9 @@ export interface AiManagerDeps {
   getApiKey: () => string;
   timeZone?: string;
   now?: () => number;
+  /** Für den Chat: Temperatur eines Raums vorübergehend setzen bzw. zurück auf den Plan */
+  setRoomTarget?: (room: string, temperature: number) => Promise<string>;
+  resumeRoom?: (room: string) => Promise<string>;
   /** Für Tests: eigener Client */
   client?: Pick<Anthropic, "beta">;
   log?: (msg: string) => void;
@@ -212,46 +220,8 @@ export class AiManager {
       const state = this.deps.getState();
       if (!state) throw new Error("Keine Verbindung zur HCU.");
       if (!this.hasKey) throw new Error("Kein Claude-API-Schlüssel hinterlegt (HCUweb > Plugin-Einstellungen).");
-      const client = this.deps.client ?? new Anthropic({ apiKey: this.deps.getApiKey().trim() });
 
-      const messages: BetaMessageParam[] = [{ role: "user", content: this.briefing(state) }];
-      for (let step = 0; step < MAX_STEPS; step++) {
-        const res = await client.beta.messages.create({
-          model: AI_MODEL,
-          max_tokens: 8000,
-          betas: ["server-side-fallback-2026-07-01"],
-          fallbacks: "default",
-          output_config: { effort: "medium" },
-          system: SYSTEM_PROMPT,
-          tools: this.tools(),
-          messages,
-        });
-        if (res.stop_reason === "refusal") throw new Error("Claude hat die Anfrage abgelehnt.");
-        messages.push({ role: "assistant", content: res.content });
-        const toolUses = res.content.filter((b) => b.type === "tool_use");
-        if (res.stop_reason !== "tool_use" || toolUses.length === 0) {
-          entry.summary = res.content
-            .filter((b) => b.type === "text")
-            .map((b) => (b as { text: string }).text)
-            .join("\n")
-            .trim();
-          break;
-        }
-        const results: BetaToolResultBlockParam[] = [];
-        for (const tu of toolUses) {
-          const { id, name, input } = tu as { id: string; name: string; input: unknown };
-          let content: string;
-          let isError = false;
-          try {
-            content = await this.execute(name, input, entry);
-          } catch (e) {
-            content = `Fehler: ${e instanceof Error ? e.message : String(e)}`;
-            isError = true;
-          }
-          results.push({ type: "tool_result", tool_use_id: id, content, is_error: isError });
-        }
-        messages.push({ role: "user", content: results });
-      }
+      entry.summary = await this.loop(SYSTEM_PROMPT, [{ role: "user", content: this.briefing(state) }], this.tools(), entry);
       if (!entry.summary) entry.summary = entry.changes.length ? "Plan angepasst." : "Keine Änderung.";
     } catch (e) {
       entry.error = e instanceof Error ? e.message : String(e);
@@ -261,6 +231,94 @@ export class AiManager {
     const log = [...this.data.log, entry].slice(-200);
     this.deps.store.update({ log });
     return entry;
+  }
+
+  /** Werkzeug-Schleife mit Claude; gibt den Schlusstext zurück. */
+  private async loop(system: string, messages: BetaMessageParam[], tools: BetaTool[], entry: AiLogEntry): Promise<string> {
+    const client = this.deps.client ?? new Anthropic({ apiKey: this.deps.getApiKey().trim() });
+    for (let step = 0; step < MAX_STEPS; step++) {
+      const res = await client.beta.messages.create({
+        model: AI_MODEL,
+        max_tokens: 8000,
+        betas: ["server-side-fallback-2026-07-01"],
+        fallbacks: "default",
+        output_config: { effort: "medium" },
+        system,
+        tools,
+        messages,
+      });
+      if (res.stop_reason === "refusal") throw new Error("Claude hat die Anfrage abgelehnt.");
+      messages.push({ role: "assistant", content: res.content });
+      const toolUses = res.content.filter((b) => b.type === "tool_use");
+      if (res.stop_reason !== "tool_use" || toolUses.length === 0) {
+        return res.content
+          .filter((b) => b.type === "text")
+          .map((b) => (b as { text: string }).text)
+          .join("\n")
+          .trim();
+      }
+      const results: BetaToolResultBlockParam[] = [];
+      for (const tu of toolUses) {
+        const { id, name, input } = tu as { id: string; name: string; input: unknown };
+        let content: string;
+        let isError = false;
+        try {
+          content = await this.execute(name, input, entry);
+        } catch (e) {
+          content = `Fehler: ${e instanceof Error ? e.message : String(e)}`;
+          isError = true;
+        }
+        results.push({ type: "tool_result", tool_use_id: id, content, is_error: isError });
+      }
+      messages.push({ role: "user", content: results });
+    }
+    return "";
+  }
+
+  /**
+   * Chat aus der App: Claude beantwortet Fragen und darf mit denselben Grenzen
+   * den Plan ändern oder einen Raum vorübergehend wärmer/kälter stellen.
+   */
+  async chat(history: Array<{ role: "user" | "assistant"; text: string }>, device: string): Promise<{ reply: string; actions: Array<{ summary: string }> }> {
+    const state = this.deps.getState();
+    if (!state) throw new Error("Keine Verbindung zur HCU.");
+    if (!this.hasKey) throw new Error("Kein Claude-API-Schlüssel hinterlegt (HCUweb > Plugin-Einstellungen).");
+    const turns = history.filter((m) => m.text?.trim()).slice(-20);
+    if (!turns.length || turns.at(-1)!.role !== "user") throw new Error("Die letzte Nachricht muss von dir sein.");
+    const entry: AiLogEntry = { at: new Date(this.now()).toISOString(), trigger: `Chat (${device})`, summary: "", changes: [] };
+    const messages: BetaMessageParam[] = turns.map((m, i) => ({
+      role: m.role,
+      content: i === 0 && m.role === "user" ? `${this.briefing(state)}\n\n---\nNachricht von ${device}:\n${m.text}` : m.text,
+    }));
+    if (messages[0].role !== "user") messages.unshift({ role: "user", content: this.briefing(state) });
+    const reply = await this.loop(CHAT_PROMPT, messages, this.chatTools(), entry);
+    entry.summary = reply.slice(0, 300) || "Chat";
+    if (entry.changes.length) this.deps.store.update({ log: [...this.data.log, entry].slice(-200) });
+    return { reply: reply || "Erledigt.", actions: entry.changes.map((c) => ({ summary: `${c.room}: ${c.what}` })) };
+  }
+
+  private chatTools(): BetaTool[] {
+    return [
+      ...this.tools(),
+      {
+        name: "set_room_target",
+        description: "Stellt einen Raum vorübergehend auf eine Temperatur (gilt bis zum nächsten Wechsel im Plan, höchstens 4 Stunden).",
+        input_schema: {
+          type: "object",
+          properties: { room: { type: "string" }, temperature: { type: "number" }, reason: { type: "string" } },
+          required: ["room", "temperature", "reason"],
+        },
+      },
+      {
+        name: "resume_room",
+        description: "Lässt einen Raum wieder dem Heizplan folgen (hebt eine vorübergehende Änderung auf).",
+        input_schema: {
+          type: "object",
+          properties: { room: { type: "string" }, reason: { type: "string" } },
+          required: ["room", "reason"],
+        },
+      },
+    ];
   }
 
   briefing(state: SystemState): string {
@@ -392,6 +450,18 @@ export class AiManager {
       const desc = [`sonst ${next.base} °C`, ...periods.map((p) => `${typeof p.days === "string" ? p.days : p.days.join(",")} ${p.from}–${p.to} ${p.temperature} °C`)].join(", ");
       entry.changes.push({ room: key, what: `Plan: ${desc}`, reason });
       return `Plan für ${key} gespeichert: ${desc}.`;
+    }
+    if (name === "set_room_target" && this.deps.setRoomTarget) {
+      const t = Number(a.temperature);
+      this.checkRange(t, "Temperatur");
+      const msg = await this.deps.setRoomTarget(String(a.room ?? ""), t);
+      entry.changes.push({ room: String(a.room), what: `vorübergehend ${t} °C`, reason });
+      return msg;
+    }
+    if (name === "resume_room" && this.deps.resumeRoom) {
+      const msg = await this.deps.resumeRoom(String(a.room ?? ""));
+      entry.changes.push({ room: String(a.room), what: "zurück auf Plan", reason });
+      return msg;
     }
     throw new Error(`Unbekanntes Werkzeug ${name}.`);
   }

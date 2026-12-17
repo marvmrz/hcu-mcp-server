@@ -136,6 +136,21 @@ describe("Anmeldung", () => {
     expect(res.status).toBe(400);
   });
 
+  it("erlaubt das private App-Schema der iOS-App, aber keine einfachen Schemata", async () => {
+    const ok = await fetch(`${base}/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ client_name: "iPhone Katrin", redirect_uris: ["dev.marvinmerz.heizung:/oauth"] }),
+    });
+    expect(ok.status).toBe(201);
+    const bad = await fetch(`${base}/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ redirect_uris: ["javascript:alert(1)"] }),
+    });
+    expect(bad.status).toBe(400);
+  });
+
   it("zeigt die PIN-Seite mit dem Ziel der Weiterleitung", async () => {
     const clientId = await register();
     const res = await fetch(`${base}/authorize?${new URLSearchParams(authParams(clientId, pkce().challenge))}`);

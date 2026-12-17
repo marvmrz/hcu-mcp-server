@@ -12,9 +12,12 @@ import { TunnelManager } from "./tunnel.js";
 import { applyConfigUpdate, configTemplate } from "./plugin-config.js";
 import { DEFAULT_SCHEDULE, Scheduler, type ScheduleData } from "./schedule.js";
 import { Updater } from "./update/updater.js";
+import { DEFAULT_PRESENCE, Presence, type PresenceData } from "./presence.js";
+import { createApi } from "./api.js";
+import { HeatingService, findRoom } from "./heating.js";
 import { AiManager, DEFAULT_AI, History, type AiData, type HistoryData } from "./ai-manager.js";
 
-export const VERSION = "0.5.1";
+export const VERSION = "0.6.0";
 /** Version des Plugin-Images (vom Loader gesetzt); ohne Loader gleich der App-Version */
 const IMAGE_VERSION = process.env.HCU_IMAGE_VERSION ?? VERSION;
 
@@ -47,7 +50,11 @@ async function main(): Promise<void> {
   });
   hcu.start();
 
+  const heatingService = new HeatingService(hcu);
+  const findRoomName = (q: string) => findRoom(hcu.state, q);
+  const presence = new Presence(new JsonStore<PresenceData>(join(config.dataDir, "presence.json"), DEFAULT_PRESENCE));
   const scheduler = new Scheduler({
+    setback: () => presence.setback(),
     store: new JsonStore<ScheduleData>(join(config.dataDir, "schedule.json"), DEFAULT_SCHEDULE),
     getState: () => (hcu.isReady ? hcu.state : null),
     setTemperature: async (groupId, t) => {
@@ -63,6 +70,17 @@ async function main(): Promise<void> {
     scheduler,
     getState: () => (hcu.isReady ? hcu.state : null),
     getApiKey: () => settings.get().anthropicApiKey,
+    setRoomTarget: async (room, t) => {
+      const r = await heatingService.setTemperature(room, t);
+      await scheduler.tick();
+      return `${r.room.name.trim()} steht jetzt vorübergehend auf ${r.temperature} °C.`;
+    },
+    resumeRoom: async (room) => {
+      const r = findRoomName(room);
+      scheduler.resume(r.id);
+      await scheduler.tick();
+      return `${r.name.trim()} folgt wieder dem Heizplan.`;
+    },
     timeZone: process.env.HCU_TIMEZONE ?? "Europe/Berlin",
   });
   ai.start();
@@ -91,6 +109,7 @@ async function main(): Promise<void> {
       secret: settings.get().mcpSecret,
       oauth,
       createServer,
+      api: createApi({ hcu, scheduler, ai, presence }),
       health: () => ({ ok: true, hcuConnected: hcu.isReady, tunnel: tunnel.status, version: VERSION, image: IMAGE_VERSION, update: updater.status.result, ai: aiHealth(ai) }),
     });
     tunnel.configure(settings.get().tunnelToken);

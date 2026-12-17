@@ -139,6 +139,8 @@ export interface SchedulerDeps {
   overrideMinutes?: number;
   /** Wie lange nach Einschalten/Rückkehr in Automatik Abweichungen sofort korrigiert werden (Standard 10 min) */
   graceMinutes?: number;
+  /** Absenkung in °C, die gerade gilt (z. B. alle sind weg); 0 = keine */
+  setback?: () => number;
   log?: (msg: string) => void;
 }
 
@@ -232,7 +234,7 @@ export class Scheduler {
         result.push({ room: key, status: "Raum nicht gefunden", target: null });
         continue;
       }
-      const target = this.clamp(room, targetTemperature(rs, m, data.leadMinutes));
+      const target = this.targetFor(room, rs, m);
       const skip = this.skipReason(room, homeAway ? climate.absenceType : null);
       if (skip) {
         this.applied.delete(room.id);
@@ -279,6 +281,83 @@ export class Scheduler {
 
   private nowMs(): number {
     return (this.deps.now?.() ?? new Date()).getTime();
+  }
+
+  /** Zieltemperatur inkl. Absenkung bei Abwesenheit (nie unter 16 °C, außer der Plan liegt schon darunter). */
+  private targetFor(room: HeatingRoom, rs: RoomSchedule, m: number): number {
+    const planned = targetTemperature(rs, m, this.data.leadMinutes);
+    const drop = this.deps.setback?.() ?? 0;
+    const t = drop > 0 ? Math.max(planned - drop, Math.min(planned, 16)) : planned;
+    return this.clamp(room, t);
+  }
+
+  /** Raum wieder dem Plan folgen lassen (Handänderung verwerfen). */
+  resume(roomId: string): void {
+    this.applied.delete(roomId);
+    this.overrideSince.delete(roomId);
+    this.graceUntil.set(roomId, this.nowMs() + (this.deps.graceMinutes ?? 10) * 60_000);
+  }
+
+  /** Bis wann eine Handänderung gilt (ISO), sonst null. */
+  overrideUntil(roomName: string): string | null {
+    const st = this.lastStatus.find((x) => x.room.toLowerCase() === roomKey(roomName).toLowerCase());
+    if (!st || !st.status.startsWith("von Hand")) return null;
+    const rs = this.data.rooms[st.room];
+    const now = this.nowMs();
+    const m0 = minuteOfWeek(new Date(now), this.timeZone);
+    const limit = now + (this.deps.overrideMinutes ?? 240) * 60_000;
+    // nächster Wechsel im Plan (in 5-Minuten-Schritten)
+    const cur = targetTemperature(rs, m0, this.data.leadMinutes);
+    for (let step = 5; step * 60_000 < limit - now; step += 5) {
+      if (targetTemperature(rs, (m0 + step) % (7 * 1440), this.data.leadMinutes) !== cur) {
+        return new Date(Math.min(limit, now + step * 60_000)).toISOString();
+      }
+    }
+    // Startzeitpunkt der Handänderung ist nicht öffentlich: obere Grenze ab jetzt
+    return new Date(limit).toISOString();
+  }
+
+  /** Zeiträume des heutigen Tages (ohne Vorlauf) für einen Raum. */
+  today(roomName: string): Array<{ from: string; to: string; temp: number }> {
+    const key = Object.keys(this.data.rooms).find((k) => k.toLowerCase() === roomKey(roomName).toLowerCase());
+    if (!key) return [];
+    const rs = this.data.rooms[key];
+    const dayStart = Math.floor(minuteOfWeek(new Date(this.nowMs()), this.timeZone) / 1440) * 1440;
+    const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+    const out: Array<{ from: string; to: string; temp: number }> = [];
+    for (let m = 0; m < 1440; m += 5) {
+      const t = plannedTemperature(rs, dayStart + m);
+      const last = out.at(-1);
+      if (last && last.temp === t) last.to = hhmm(m + 5 === 1440 ? 1440 : m + 5);
+      else out.push({ from: hhmm(m), to: hhmm(m + 5), temp: t });
+    }
+    for (const o of out) if (o.to === "24:00") o.to = "00:00";
+    return out;
+  }
+
+  /** Anstehende Änderungen der Zieltemperatur in den nächsten Stunden (mit Vorlauf). */
+  upcoming(hours: number): Array<{ time: string; room: string; temperature: number; reason: string }> {
+    const now = this.nowMs();
+    const m0 = minuteOfWeek(new Date(now), this.timeZone);
+    const out: Array<{ time: string; room: string; temperature: number; reason: string }> = [];
+    for (const [room, rs] of Object.entries(this.data.rooms)) {
+      let cur = targetTemperature(rs, m0, this.data.leadMinutes);
+      for (let step = 5; step <= hours * 60; step += 5) {
+        const m = (m0 + step) % (7 * 1440);
+        const t = targetTemperature(rs, m, this.data.leadMinutes);
+        if (t !== cur) {
+          const planned = plannedTemperature(rs, m);
+          out.push({
+            time: new Date(now + step * 60_000).toISOString(),
+            room,
+            temperature: t,
+            reason: planned < t ? "Vorheizen (Fußbodenheizung ist träge)" : t > cur ? "Heizplan: wärmer" : "Heizplan: Absenkung",
+          });
+          cur = t;
+        }
+      }
+    }
+    return out.sort((a, b) => a.time.localeCompare(b.time));
   }
 
   private clamp(room: HeatingRoom, t: number): number {

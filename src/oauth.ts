@@ -62,10 +62,16 @@ function isLoopback(u: URL): boolean {
   return u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]");
 }
 
+/** Privates App-Schema in umgekehrter Domain-Schreibweise, z. B. dev.marvinmerz.heizung:/oauth (RFC 8252 7.1). */
+export function isPrivateScheme(u: URL): boolean {
+  const scheme = u.protocol.slice(0, -1);
+  return /^[a-z][a-z0-9+-]*(\.[a-z0-9+-]+)+$/.test(scheme);
+}
+
 function validRedirect(raw: string): boolean {
   try {
     const u = new URL(raw);
-    return (u.protocol === "https:" || isLoopback(u)) && !u.hash;
+    return (u.protocol === "https:" || isLoopback(u) || isPrivateScheme(u)) && !u.hash;
   } catch {
     return false;
   }
@@ -112,7 +118,7 @@ function sendJson(res: ServerResponse, status: number, body: unknown, extra: Rec
 
 export class OAuthServer {
   private codes = new Map<string, PendingCode>();
-  private access = new Map<string, { clientId: string; exp: number }>();
+  private access = new Map<string, { clientId: string; exp: number; device: string }>();
   private fails = 0;
   private lockedUntil = 0;
   private readonly now: () => number;
@@ -135,13 +141,18 @@ export class OAuthServer {
 
   /** Prüft ein Bearer-Token für /mcp. */
   verifyAccessToken(raw: string): boolean {
+    return this.accessInfo(raw) !== null;
+  }
+
+  /** Gerät und Client zu einem gültigen Bearer-Token, sonst null. */
+  accessInfo(raw: string): { clientId: string; device: string } | null {
     const entry = this.access.get(sha(raw));
-    if (!entry) return false;
+    if (!entry) return null;
     if (entry.exp < this.now()) {
       this.access.delete(sha(raw));
-      return false;
+      return null;
     }
-    return true;
+    return { clientId: entry.clientId, device: entry.device };
   }
 
   /** Bearbeitet OAuth-Pfade. Gibt false zurück, wenn der Pfad nicht dazugehört. */
@@ -250,7 +261,7 @@ export class OAuthServer {
         "cache-control": "no-store",
         "x-frame-options": "DENY",
         // Chrome prüft form-action auch beim Redirect nach dem Absenden, daher muss das Ziel (z. B. claude.ai) erlaubt sein.
-        "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${target.origin}`,
+        "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${target.origin === "null" ? target.protocol : target.origin}`,
       })
       .end(
         page(
@@ -297,7 +308,7 @@ export class OAuthServer {
     const refreshTtl = this.opts.refreshTtlSec ?? 90 * 24 * 3600;
     const access = token();
     const refresh = token();
-    this.access.set(sha(access), { clientId, exp: this.now() + accessTtl * 1000 });
+    this.access.set(sha(access), { clientId, exp: this.now() + accessTtl * 1000, device });
     const data = this.opts.store.get();
     for (const [h, e] of Object.entries(data.refresh)) if (e.exp < this.now()) delete data.refresh[h];
     data.refresh[sha(refresh)] = { clientId, exp: this.now() + refreshTtl * 1000, device, since };

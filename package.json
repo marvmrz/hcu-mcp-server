@@ -1,6 +1,6 @@
 {
   "name": "hcu-mcp-server",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "MCP-Server für die Homematic IP Home Control Unit (Connect API), Schwerpunkt Heizung",
   "type": "module",
   "license": "UNLICENSED",
