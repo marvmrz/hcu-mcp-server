@@ -160,4 +160,16 @@ describe("KI-Manager", () => {
     expect(offsetAdvice([m(20, 20.2), m(21, 21.3)], "Bad").recommend).toBeNull();
     expect(offsetAdvice([m(20, 22), m(21, 20)], "Bad").recommend).toBeNull();
   });
+
+  it("Chat: trägt Entscheidungen und Wünsche ins Protokoll ein", async () => {
+    const { ai } = setup([
+      toolUse("note_decision", { room: "Schlafzimmer", decision: "Bleibt bei 16 °C", reason: "Marvin schläft lieber kühl" }),
+      toolUse("add_wish", { wish: "Bad am Wochenende erst ab 8 Uhr warm", reason: "Am Wochenende länger schlafen" }),
+      done("Eingetragen."),
+    ]);
+    const r = await ai.chat([{ role: "user", text: "Kannst du Entscheidung eintragen?" }], "iPhone");
+    expect(r.actions).toHaveLength(2);
+    expect(ai.data.log.at(-1)!.changes[0]).toMatchObject({ room: "Schlafzimmer", what: "Bleibt bei 16 °C" });
+    expect(ai.data.wishes).toMatch(/Bad am Wochenende erst ab 8 Uhr warm/);
+  });
 });
