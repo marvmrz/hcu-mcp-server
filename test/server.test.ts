@@ -70,6 +70,7 @@ describe("Heizungs-Werkzeuge", () => {
     const { text } = await call("heating_overview");
     expect(text).toContain("Wohnzimmer: ist 20,6 °C, soll 21 °C");
     expect(text).toContain("Ventil 42 %");
+    expect(text).toContain("Heizung an");
     expect(text).toContain("Profil Standard");
     expect(text).toContain("Bad");
     expect(text).toContain("Abwesenheit/Urlaub: keiner");

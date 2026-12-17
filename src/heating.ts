@@ -19,6 +19,8 @@ export interface HeatingRoom {
   humidity: number | null;
   /** Höchste Ventilöffnung aller Thermostate im Raum, 0 bis 100 % */
   valvePosition: number | null;
+  /** Schaltausgang (z. B. HmIP-MMR an thermischen Stellantrieben): true = heizt gerade, null = kein Schaltausgang */
+  heatingOn: boolean | null;
   windowState: string | null;
   controlMode: string | null;
   boost: boolean;
@@ -52,7 +54,9 @@ export function heatingRooms(state: SystemState): HeatingRoom[] {
     let actual = num(group.actualTemperature);
     let humidity = num(group.humidity);
     const valves: number[] = [];
+    const switches: boolean[] = [];
     for (const ch of channels) {
+      if (typeof ch.on === "boolean") switches.push(ch.on);
       actual ??= num(ch.actualTemperature) ?? num(ch.valveActualTemperature);
       humidity ??= num(ch.humidity);
       const v = num(ch.valvePosition);
@@ -90,6 +94,7 @@ export function heatingRooms(state: SystemState): HeatingRoom[] {
       setPointTemperature: num(group.setPointTemperature),
       humidity,
       valvePosition: valves.length ? Math.round(Math.max(...valves) * 100) : null,
+      heatingOn: switches.length ? switches.some(Boolean) : null,
       windowState: group.windowState ?? null,
       controlMode: group.controlMode ?? null,
       boost: group.boostMode === true,

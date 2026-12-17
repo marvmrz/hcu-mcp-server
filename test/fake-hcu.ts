@@ -32,6 +32,26 @@ export function fixtureState() {
           "1": { functionalChannelType: "WALL_MOUNTED_THERMOSTAT_PRO_CHANNEL", actualTemperature: 20.6, humidity: 48 },
         },
       },
+      WGT1: {
+        id: "WGT1",
+        type: "WALL_MOUNTED_GLASS_THERMOSTAT",
+        modelType: "HmIP-WGT",
+        label: "Glasthermostat Bad",
+        functionalChannels: {
+          "0": { functionalChannelType: "DEVICE_BASE", unreach: false },
+          "1": { functionalChannelType: "WALL_MOUNTED_THERMOSTAT_PRO_CHANNEL", actualTemperature: 21.4, humidity: 61 },
+        },
+      },
+      MMR1: {
+        id: "MMR1",
+        type: "MOUNTING_MODULE_RELAY",
+        modelType: "HmIP-MMR",
+        label: "Relais Bad",
+        functionalChannels: {
+          "0": { functionalChannelType: "DEVICE_BASE", unreach: false },
+          "1": { functionalChannelType: "SWITCH_CHANNEL", on: true },
+        },
+      },
     },
     groups: {
       [ROOM_ID]: {
@@ -67,7 +87,10 @@ export function fixtureState() {
         minTemperature: 5.0,
         maxTemperature: 30.0,
         profiles: {},
-        channels: [],
+        channels: [
+          { deviceId: "WGT1", channelIndex: 1 },
+          { deviceId: "MMR1", channelIndex: 1 },
+        ],
       },
       "meta-wohnzimmer": {
         id: "meta-wohnzimmer",

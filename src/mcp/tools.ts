@@ -59,6 +59,12 @@ const ABSENCE_DE: Record<string, string> = {
   PARTY: "Party",
 };
 
+function actuatorText(r: HeatingRoom): string {
+  if (r.valvePosition !== null) return `Ventil ${r.valvePosition} %`;
+  if (r.heatingOn !== null) return r.heatingOn ? "Heizung an" : "Heizung aus";
+  return "Ventil –";
+}
+
 function roomLine(r: HeatingRoom): string {
   const extras = [
     r.boost ? "Boost läuft" : null,
@@ -68,7 +74,7 @@ function roomLine(r: HeatingRoom): string {
   const profile = r.profiles.find((p) => p.active)?.name;
   return (
     `- ${r.name}: ist ${fmt(r.actualTemperature, "°C")}, soll ${fmt(r.setPointTemperature, "°C")}, ` +
-    `Luftfeuchte ${fmt(r.humidity, "%")}, Ventil ${fmt(r.valvePosition, "%")}, ` +
+    `Luftfeuchte ${fmt(r.humidity, "%")}, ${actuatorText(r)}, ` +
     `Modus ${MODE_DE[r.controlMode ?? ""] ?? r.controlMode ?? "–"}` +
     (profile ? `, Profil ${profile}` : "") +
     (extras.length ? ` (${extras.join(", ")})` : "")

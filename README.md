@@ -8,7 +8,7 @@ Werkzeuge zum Lesen und Steuern bereit. Erster Schwerpunkt ist die **Heizung**.
 
 | Werkzeug | Zweck |
 | --- | --- |
-| `heating_overview` | Alle Räume: Ist/Soll, Luftfeuchte, Ventil, Modus, Profil; Eco/Urlaub des Zuhauses |
+| `heating_overview` | Alle Räume: Ist/Soll, Luftfeuchte, Ventil bzw. Relais (heizt an/aus), Modus, Profil; Eco/Urlaub des Zuhauses |
 | `heating_room_details` | Ein Raum mit Geräten (Erreichbarkeit, Batterie), Grenzen und Profilen |
 | `heating_set_temperature` | Solltemperatur setzen (0,5-°C-Schritte, Grenzen werden geprüft) |
 | `heating_set_mode` | AUTOMATIC (Zeitprofil) oder MANUAL |
