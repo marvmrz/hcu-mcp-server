@@ -155,7 +155,8 @@ actor DemoService: HomeService {
             points.append(.init(t: t, actual: (actual * 10).rounded() / 10, target: target, valve: valve, humidity: 45))
             t.addTimeInterval(step)
         }
-        return RoomHistory(points: points, stats: .init(inBand: 0.82, maxOver: 0.6, maxUnder: 1.1, valveOnShare: 0.37), verdict: "ok")
+        return RoomHistory(points: points, stats: .init(inBand: 0.82, maxOver: 0.6, maxUnder: 1.1, valveOnShare: 0.37), verdict: "ok",
+                           findings: ["Morgens dauert das Aufheizen gut 2 Stunden. Der Vorlauf von 90 Minuten könnte etwas länger sein."])
     }
 
     private func pause() async throws { try await Task.sleep(for: .milliseconds(250)) }

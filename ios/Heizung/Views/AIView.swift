@@ -66,6 +66,23 @@ struct AIView: View {
                         .background(Theme.ink, in: RoundedRectangle(cornerRadius: 18))
                     }
 
+                    if let reg = o.regulation, !reg.isEmpty {
+                        SectionTitle(title: "Regelung (48 h)")
+                        VStack(spacing: 0) {
+                            ForEach(Array(reg.enumerated()), id: \.offset) { i, r in
+                                NavigationLink {
+                                    RoomView(roomId: r.roomId, name: r.room)
+                                } label: {
+                                    RegulationRow(item: r)
+                                }
+                                .buttonStyle(.plain)
+                                if i < reg.count - 1 { Divider().overlay(Theme.line) }
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 18))
+                    }
+
                     if let offsets = o.offsets, !offsets.isEmpty {
                         SectionTitle(title: "Offset-Check")
                         VStack(spacing: 0) {
@@ -142,5 +159,53 @@ private struct OffsetRow: View {
             if let d = check.difference { parts.append("Raum \(d >= 0 ? "+" : "")\(Format.temp(d)) °C zum Thermostat") }
         }
         return parts.joined(separator: " · ")
+    }
+}
+
+private struct RegulationRow: View {
+    var item: AIOverview.Regulation
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon)
+                .foregroundStyle(color)
+                .frame(width: 22)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text(item.room).font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Text(label).font(.footnote.weight(.semibold)).foregroundStyle(color)
+                }
+                if let f = item.findings?.first {
+                    Text(f).font(.footnote).foregroundStyle(Theme.secondary).multilineTextAlignment(.leading)
+                }
+            }
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(Theme.secondary)
+        }
+        .padding(.vertical, 12)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private var label: String {
+        switch item.verdict {
+        case "ok": "passt"
+        case nil: "zu wenig Daten"
+        case let v?: v
+        }
+    }
+    private var icon: String {
+        switch item.verdict {
+        case "ok": "checkmark.circle.fill"
+        case nil: "hourglass"
+        default: "exclamationmark.triangle.fill"
+        }
+    }
+    private var color: Color {
+        switch item.verdict {
+        case "ok": Theme.home
+        case nil: Theme.secondary
+        default: Theme.accent
+        }
     }
 }

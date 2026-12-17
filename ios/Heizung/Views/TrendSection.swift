@@ -34,6 +34,11 @@ struct TrendSection: View {
                     Text("Ventil").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondary)
                     valveChart(h.points)
                     if let s = h.stats { statsRow(s) }
+                    ForEach(h.findings ?? [], id: \.self) { f in
+                        Label(f, systemImage: "lightbulb")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.text)
+                    }
                 } else if failed {
                     Text("Noch keine Aufzeichnung vorhanden.").font(.footnote).foregroundStyle(Theme.secondary)
                 } else {
@@ -156,6 +161,10 @@ struct TrendSection: View {
             Label(ok ? "Regelung passt" : "Auffällig: \(v)", systemImage: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(ok ? Theme.home : Theme.accent)
+        } else {
+            Label("Noch zu wenig Daten für eine Bewertung", systemImage: "hourglass")
+                .font(.subheadline)
+                .foregroundStyle(Theme.secondary)
         }
     }
 

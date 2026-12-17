@@ -74,6 +74,15 @@ struct AIOverview: Codable, Equatable {
     var log: [LogEntry]
     var next: [Planned]
     var offsets: [OffsetCheck]?
+    var regulation: [Regulation]? = nil
+
+    struct Regulation: Codable, Equatable, Identifiable {
+        var roomId: String
+        var room: String
+        var verdict: String?
+        var findings: [String]?
+        var id: String { roomId }
+    }
 
     struct OffsetCheck: Codable, Equatable, Identifiable {
         var roomId: String?
@@ -180,6 +189,7 @@ struct RoomHistory: Codable, Equatable {
     var points: [Point]
     var stats: Stats?
     var verdict: String?
+    var findings: [String]? = nil
 
     struct Point: Codable, Equatable, Identifiable {
         var t: Date
