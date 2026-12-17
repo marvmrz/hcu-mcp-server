@@ -6,6 +6,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { HcuClient } from "../hcu/client.js";
 import { HeatingService, findRoom, heatingRooms, homeClimate, type HeatingRoom } from "../heating.js";
+import { describeAiLog, type AiManager } from "../ai-manager.js";
 import { DAY_KEYS, describeSchedule, roomKey, type RoomSchedule, type Scheduler } from "../schedule.js";
 
 export interface ToolOptions {
@@ -13,6 +14,8 @@ export interface ToolOptions {
   allowSecurity?: boolean;
   /** Eigener Heizplan des Servers; ohne ihn gibt es keine heating_schedule_*-Werkzeuge. */
   scheduler?: Scheduler;
+  /** KI-Manager; ohne ihn gibt es keine ai_manager_*-Werkzeuge. */
+  ai?: AiManager;
 }
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
@@ -432,6 +435,62 @@ export function registerTools(server: McpServer, hcu: HcuClient, opts: ToolOptio
       wrap(async ({ enabled, leadMinutes }: { enabled: boolean; leadMinutes?: number }) => {
         scheduler.setEnabled(enabled, leadMinutes);
         return text(describeSchedule(scheduler.data, await scheduler.tick()));
+      }),
+    );
+  }
+  const ai = opts.ai;
+  if (ai) {
+    server.registerTool(
+      "ai_manager_status",
+      {
+        title: "KI-Manager: Protokoll",
+        description: "Zeigt, ob der KI-Manager läuft, die Wünsche des Haushalts und die letzten Durchläufe mit allen Änderungen und Begründungen.",
+        inputSchema: { count: z.number().int().min(1).max(50).default(10) },
+        annotations: READ_ONLY,
+      },
+      async ({ count }: { count: number }) => {
+        const key = ai.hasKey ? "" : "\nHinweis: Noch kein Claude-API-Schlüssel in HCUweb hinterlegt.";
+        return text(describeAiLog(ai.data, count) + key);
+      },
+    );
+
+    server.registerTool(
+      "ai_manager_settings",
+      {
+        title: "KI-Manager: Einstellungen",
+        description:
+          "Schaltet den KI-Manager ein/aus und ändert Wünsche des Haushalts (Freitext, ersetzt die bisherigen), Abstand der Durchläufe und den erlaubten Temperaturbereich.",
+        inputSchema: {
+          enabled: z.boolean().optional(),
+          wishes: z.string().max(2000).optional(),
+          intervalMinutes: z.number().int().optional(),
+          minTemperature: z.number().optional(),
+          maxTemperature: z.number().optional(),
+        },
+        annotations: WRITE,
+      },
+      async (args: { enabled?: boolean; wishes?: string; intervalMinutes?: number; minTemperature?: number; maxTemperature?: number }) => {
+        try {
+          const patch = Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined));
+          return text(describeAiLog(ai.update(patch), 3));
+        } catch (err) {
+          return errorResult(err);
+        }
+      },
+    );
+
+    server.registerTool(
+      "ai_manager_run",
+      {
+        title: "KI-Manager: jetzt prüfen",
+        description: "Startet sofort einen Durchlauf des KI-Managers (kostet einen Claude-API-Aufruf) und zeigt das Ergebnis.",
+        inputSchema: {},
+        annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+      },
+      wrap(async () => {
+        const e = await ai.run("von Hand");
+        const changes = e.changes.map((c) => `\n- ${c.room}: ${c.what} (${c.reason})`).join("");
+        return text(`${e.error ? `Fehler: ${e.error}\n` : ""}${e.summary}${changes}`);
       }),
     );
   }

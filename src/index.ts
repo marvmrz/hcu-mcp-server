@@ -11,8 +11,9 @@ import { JsonStore } from "./store.js";
 import { TunnelManager } from "./tunnel.js";
 import { applyConfigUpdate, configTemplate } from "./plugin-config.js";
 import { DEFAULT_SCHEDULE, Scheduler, type ScheduleData } from "./schedule.js";
+import { AiManager, DEFAULT_AI, History, type AiData, type HistoryData } from "./ai-manager.js";
 
-export const VERSION = "0.3.1";
+export const VERSION = "0.4.0";
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -29,8 +30,8 @@ async function main(): Promise<void> {
     authToken: config.authToken,
     pluginId: config.pluginId,
     friendlyName: { de: "Claude MCP (Heizung)", en: "Claude MCP (heating)" },
-    configTemplate: () => configTemplate(settings, tunnel, config.port, oauth.listDevices()),
-    onConfigUpdate: (props) => applyConfigUpdate(props, settings, tunnel, () => oauth.revokeAll()),
+    configTemplate: () => configTemplate(settings, tunnel, config.port, oauth.listDevices(), ai),
+    onConfigUpdate: (props) => applyConfigUpdate(props, settings, tunnel, () => oauth.revokeAll(), ai),
   });
   hcu.start();
 
@@ -44,9 +45,19 @@ async function main(): Promise<void> {
   });
   scheduler.start();
 
+  const ai: AiManager = new AiManager({
+    store: new JsonStore<AiData>(join(config.dataDir, "ai.json"), DEFAULT_AI),
+    history: new History(new JsonStore<HistoryData>(join(config.dataDir, "history.json"), { samples: [] })),
+    scheduler,
+    getState: () => (hcu.isReady ? hcu.state : null),
+    getApiKey: () => settings.get().anthropicApiKey,
+    timeZone: process.env.HCU_TIMEZONE ?? "Europe/Berlin",
+  });
+  ai.start();
+
   const createServer = () => {
     const server = new McpServer({ name: "hcu-mcp-server", version: VERSION });
-    registerTools(server, hcu, { allowSecurity: config.allowSecurity, scheduler });
+    registerTools(server, hcu, { allowSecurity: config.allowSecurity, scheduler, ai });
     return server;
   };
 
@@ -67,6 +78,7 @@ async function main(): Promise<void> {
   }
 
   const shutdown = async () => {
+    ai.stop();
     scheduler.stop();
     tunnel.stop();
     await hcu.stop();

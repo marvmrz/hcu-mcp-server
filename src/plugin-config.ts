@@ -5,6 +5,7 @@ import type { Json } from "./hcu/state.js";
 import type { JsonStore } from "./store.js";
 import { newPin, type Settings } from "./config.js";
 import type { TunnelManager } from "./tunnel.js";
+import type { AiManager } from "./ai-manager.js";
 
 const truthy = (v: unknown) => v === true || v === "true";
 
@@ -13,12 +14,14 @@ export function configTemplate(
   tunnel: TunnelManager,
   port: number,
   devices: Array<{ device: string; since: number }> = [],
+  ai?: AiManager,
 ): Json {
   const s = settings.get();
   return {
     groups: {
       access: { friendlyName: "Anmeldung", description: "Zugang für Claude und Apps", order: 1 },
       remote: { friendlyName: "Fernzugriff (Cloudflare)", description: "Erreichbarkeit von außerhalb des Heimnetzes", order: 2 },
+      ai: { friendlyName: "KI-Manager (Claude)", description: "Claude passt den Heizplan selbst an", order: 3 },
     },
     properties: {
       loginPin: {
@@ -72,6 +75,35 @@ export function configTemplate(
         groupId: "remote",
         order: 2,
       },
+      anthropicApiKey: {
+        dataType: "PASSWORD",
+        friendlyName: "Claude-API-Schlüssel",
+        description: s.anthropicApiKey
+          ? "Ein Schlüssel ist gespeichert. Leer lassen = unverändert, 'aus' = Schlüssel entfernen."
+          : "Schlüssel aus console.anthropic.com (API Keys) einfügen.",
+        currentValue: "",
+        groupId: "ai",
+        order: 1,
+      },
+      aiEnabled: {
+        dataType: "BOOLEAN",
+        friendlyName: "KI-Manager eingeschaltet",
+        defaultValue: "false",
+        currentValue: String(ai?.data.enabled ?? false),
+        groupId: "ai",
+        order: 2,
+      },
+      aiStatus: {
+        dataType: "READONLY",
+        friendlyName: "Letzter Durchlauf",
+        currentValue: (() => {
+          const last = ai?.data.log.at(-1);
+          if (!last) return "noch keiner";
+          return `${new Date(last.at).toLocaleString("de-DE", { timeZone: "Europe/Berlin" })}: ${last.error ? `Fehler: ${last.error}` : last.summary}`.slice(0, 250);
+        })(),
+        groupId: "ai",
+        order: 3,
+      },
       tunnelStatus: {
         dataType: "READONLY",
         friendlyName: "Tunnel-Status",
@@ -89,6 +121,7 @@ export function applyConfigUpdate(
   settings: JsonStore<Settings>,
   tunnel: TunnelManager,
   onPinReset: () => void,
+  ai?: AiManager,
 ): string | void {
   const patch: Partial<Settings> = {};
   const notes: string[] = [];
@@ -109,6 +142,15 @@ export function applyConfigUpdate(
     const u = props.publicUrl.trim().replace(/\/+$/, "");
     if (u && !/^https:\/\/[^/\s]+$/.test(u)) throw new Error("Öffentliche Adresse muss mit https:// beginnen und darf keinen Pfad haben.");
     patch.publicUrl = u;
+  }
+  if (typeof props.anthropicApiKey === "string" && props.anthropicApiKey.trim()) {
+    const k = props.anthropicApiKey.trim();
+    patch.anthropicApiKey = k.toLowerCase() === "aus" ? "" : k;
+    notes.push(patch.anthropicApiKey ? "Claude-API-Schlüssel gespeichert." : "Claude-API-Schlüssel entfernt.");
+  }
+  if (ai && props.aiEnabled !== undefined && truthy(props.aiEnabled) !== ai.data.enabled) {
+    ai.update({ enabled: truthy(props.aiEnabled) });
+    notes.push(truthy(props.aiEnabled) ? "KI-Manager eingeschaltet." : "KI-Manager ausgeschaltet.");
   }
   const s = settings.update(patch);
   tunnel.configure(s.tunnelToken);

@@ -24,6 +24,8 @@ export interface Settings {
   tunnelToken: string;
   /** Öffentliche Adresse, z. B. https://hcu.example.de */
   publicUrl: string;
+  /** Claude-API-Schlüssel für den KI-Manager */
+  anthropicApiKey: string;
 }
 
 export const DEFAULT_PLUGIN_ID = "io.github.marvmrz.hcu-mcp";
@@ -33,7 +35,7 @@ export const newSecret = () => randomBytes(24).toString("base64url");
 export const newPin = () => String(randomInt(0, 100_000_000)).padStart(8, "0");
 
 export function loadSettings(dataDir: string, env: NodeJS.ProcessEnv = process.env): JsonStore<Settings> {
-  const store = new JsonStore<Settings>(join(dataDir, "settings.json"), { mcpSecret: "", pin: "", tunnelToken: "", publicUrl: "" });
+  const store = new JsonStore<Settings>(join(dataDir, "settings.json"), { mcpSecret: "", pin: "", tunnelToken: "", publicUrl: "", anthropicApiKey: "" });
   const s = store.get();
   const patch: Partial<Settings> = {};
   if (env.MCP_SECRET) patch.mcpSecret = env.MCP_SECRET.trim();
@@ -42,6 +44,7 @@ export function loadSettings(dataDir: string, env: NodeJS.ProcessEnv = process.e
   else if (!s.pin) patch.pin = newPin();
   if (env.CLOUDFLARE_TUNNEL_TOKEN) patch.tunnelToken = env.CLOUDFLARE_TUNNEL_TOKEN.trim();
   if (env.PUBLIC_URL) patch.publicUrl = env.PUBLIC_URL.trim();
+  if (env.ANTHROPIC_API_KEY) patch.anthropicApiKey = env.ANTHROPIC_API_KEY.trim();
   if (Object.keys(patch).length) store.update(patch);
   return store;
 }
