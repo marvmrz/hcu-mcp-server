@@ -145,9 +145,9 @@ struct DisplaySchedule: Codable, Equatable {
 }
 
 struct DisplayInfo: Codable, Equatable, Identifiable {
-    var roomId: String
+    var roomId: String?
     var room: String
     var deviceId: String?
     var level: Double?
-    var id: String { roomId }
+    var id: String { deviceId ?? roomId ?? room }
 }

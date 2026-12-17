@@ -18,7 +18,7 @@ struct DisplayScheduleView: View {
                             .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                             .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 14))
                     }
-                    form(o.schedule, displays: o.displays)
+                    form(o.schedule, displays: o.displays.filter { $0.roomId != nil })
                 } else {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 200)
                 }
@@ -68,10 +68,10 @@ struct DisplayScheduleView: View {
         VStack(spacing: 0) {
             ForEach(Array(displays.enumerated()), id: \.element.id) { i, d in
                 Toggle(isOn: Binding(
-                    get: { overview?.schedule.rooms.contains(d.roomId) ?? false },
+                    get: { overview?.schedule.rooms.contains(d.roomId ?? "") ?? false },
                     set: { on in update { sch in
                         sch.rooms.removeAll { $0 == d.roomId }
-                        if on { sch.rooms.append(d.roomId) }
+                        if on, let id = d.roomId { sch.rooms.append(id) }
                     } }
                 )) {
                     Text(d.room).font(.subheadline)
