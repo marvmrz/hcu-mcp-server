@@ -55,7 +55,7 @@ struct AIView: View {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text([n.room, n.temperature.map { "\(Format.temp($0)) °C" }].compactMap { $0 }.joined(separator: " → "))
                                             .font(.subheadline.weight(.semibold))
-                                        if let r = n.reason { Text(r).font(.footnote).foregroundStyle(Color(hex: 0xBDB8AE)) }
+                                        if let r = n.reason { MarkdownText(text: r, selectable: false).font(.footnote).foregroundStyle(Color(hex: 0xBDB8AE)) }
                                     }
                                 }
                                 .foregroundStyle(.white)
@@ -177,7 +177,7 @@ private struct RegulationRow: View {
                     Text(label).font(.footnote.weight(.semibold)).foregroundStyle(color)
                 }
                 if let f = item.findings?.first {
-                    Text(f).font(.footnote).foregroundStyle(Theme.secondary).multilineTextAlignment(.leading)
+                    MarkdownText(text: f, selectable: false).font(.footnote).foregroundStyle(Theme.secondary)
                 }
             }
             Image(systemName: "chevron.right").font(.caption).foregroundStyle(Theme.secondary)

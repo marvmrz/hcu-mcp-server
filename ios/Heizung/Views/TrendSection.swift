@@ -35,7 +35,7 @@ struct TrendSection: View {
                     valveChart(h.points)
                     if let s = h.stats { statsRow(s) }
                     ForEach(h.findings ?? [], id: \.self) { f in
-                        Label(f, systemImage: "lightbulb")
+                        Label { MarkdownText(text: f, selectable: false) } icon: { Image(systemName: "lightbulb") }
                             .font(.footnote)
                             .foregroundStyle(Theme.text)
                     }

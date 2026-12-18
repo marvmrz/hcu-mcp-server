@@ -56,7 +56,7 @@ struct AICard: View {
         VStack(alignment: .leading, spacing: 6) {
             Label("KI REGELT DIE WOHNUNG", systemImage: "sparkles")
                 .font(.caption.weight(.semibold)).foregroundStyle(Theme.inkAccent)
-            Text(summary).font(.subheadline).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
+            MarkdownText(text: summary, selectable: false).font(.subheadline).foregroundStyle(.white)
             Text(footer).font(.caption).foregroundStyle(Color(hex: 0xBDB8AE))
         }
         .padding(16)

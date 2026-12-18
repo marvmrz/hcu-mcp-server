@@ -238,6 +238,7 @@ private struct Bubble: View {
 /// Zeigt das Markdown der KI an: Absätze, **fett**, *kursiv*, Listen und Überschriften.
 struct MarkdownText: View {
     var text: String
+    var selectable = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -256,7 +257,14 @@ struct MarkdownText: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .textSelection(.enabled)
+        .modifier(Selectable(on: selectable))
+    }
+
+    private struct Selectable: ViewModifier {
+        var on: Bool
+        func body(content: Content) -> some View {
+            if on { content.textSelection(.enabled) } else { content }
+        }
     }
 
     private enum Block { case heading(String), bullet(String, String), paragraph(String) }
