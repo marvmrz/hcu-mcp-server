@@ -5,7 +5,7 @@
 import type { Sample } from "./ai-manager.js";
 import { roomKey } from "./schedule.js";
 
-export type Rating = "gut" | "zu_warm" | "zu_kalt" | "schwankt" | "zu_wenig_daten";
+export type Rating = "gut" | "zu_warm" | "zu_kalt" | "schwankt" | "ziel_verfehlt" | "zu_wenig_daten";
 
 export interface RegulationReport {
   room: string;
@@ -27,11 +27,15 @@ export interface RegulationReport {
   valveAvg: number | null;
   /** Wechsel zwischen Heizen und Nicht-Heizen */
   switches: number;
+  /** Höhere Zeitfenster, deren Soll nie erreicht wurde */
+  missedTargets: Array<{ from: string; target: number; maxActual: number; maxAt: string }>;
   /** Klartext für Menschen */
   findings: string[];
 }
 
 const STEP_H = 0.25;
+/** So lange nach einem Sollwertsprung zählt eine Abweichung in Sprungrichtung nicht (Fußbodenheizung ist träge). */
+const TRANSITION_MS = 4 * 3_600_000;
 
 export function analyzeRegulation(samples: Sample[], room: string, hours = 48, now = Date.now()): RegulationReport {
   const key = roomKey(room).toLowerCase();
@@ -49,12 +53,36 @@ export function analyzeRegulation(samples: Sample[], room: string, hours = 48, n
     maxOvershoot: null,
     valveAvg: null,
     switches: 0,
+    missedTargets: [],
     findings: [],
   };
   if (ss.length < 16) {
     r.findings.push(`Erst ${r.hours} Stunden Messwerte, für eine Bewertung braucht es mindestens 4 Stunden, besser 1–2 Tage.`);
     return r;
   }
+  // Sollwertsprünge: Zeitpunkt und Richtung des letzten Wechsels pro Messpunkt
+  const jump: Array<{ at: number; dir: number }> = [];
+  let cur = { at: -Infinity, dir: 0 };
+  for (let i = 0; i < ss.length; i++) {
+    if (i > 0 && Math.abs(ss[i].setPoint! - ss[i - 1].setPoint!) >= 0.5) cur = { at: ss[i].t, dir: Math.sign(ss[i].setPoint! - ss[i - 1].setPoint!) };
+    jump.push(cur);
+  }
+  // Höhere Zeitfenster, die nie erreicht wurden
+  const fmt = new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit" });
+  for (let i = 1; i < ss.length; i++) {
+    if (!(jump[i].dir > 0 && jump[i].at === ss[i].t)) continue;
+    let j = i;
+    let best = ss[i];
+    while (j < ss.length && ss[j].setPoint === ss[i].setPoint) {
+      if (ss[j].actual! > best.actual!) best = ss[j];
+      j++;
+    }
+    if (j >= ss.length && ss.at(-1)!.t - ss[i].t < TRANSITION_MS) continue; // läuft noch
+    if (best.actual! < ss[i].setPoint! - 0.5) {
+      r.missedTargets.push({ from: fmt.format(new Date(ss[i].t)), target: ss[i].setPoint!, maxActual: best.actual!, maxAt: fmt.format(new Date(best.t)) });
+    }
+  }
+  let counted = 0;
   let within = 0;
   const valves: number[] = [];
   let heating: boolean | null = null;
@@ -63,14 +91,19 @@ export function analyzeRegulation(samples: Sample[], room: string, hours = 48, n
   for (let i = 0; i < ss.length; i++) {
     const s = ss[i];
     const d = s.actual! - s.setPoint!;
-    if (Math.abs(d) <= 0.5) within++;
+    // in der Übergangszeit nach einem Sprung zählt Abweichung in Sprungrichtung nicht
+    const inTransition = s.t - jump[i].at < TRANSITION_MS && Math.sign(-d) === jump[i].dir && Math.abs(d) > 0.5;
+    if (!inTransition) {
+      counted++;
+      if (Math.abs(d) <= 0.5) within++;
+    }
     const v = s.valve;
     if (v !== null) valves.push(v);
-    if (d > 1) {
+    if (d > 1 && !inTransition) {
       r.hoursTooWarm += STEP_H;
       if (v !== null && v <= 5) r.hoursTooWarmValveClosed += STEP_H;
     }
-    if (d < -1) {
+    if (d < -1 && !inTransition) {
       r.hoursTooCold += STEP_H;
       if (v !== null && v >= 90) r.hoursTooColdValveOpen += STEP_H;
     }
@@ -86,7 +119,7 @@ export function analyzeRegulation(samples: Sample[], room: string, hours = 48, n
     }
   }
   const round1 = (x: number) => Math.round(x * 10) / 10;
-  r.withinPct = Math.round((within / ss.length) * 100);
+  r.withinPct = counted ? Math.round((within / counted) * 100) : null;
   r.valveAvg = valves.length ? Math.round(valves.reduce((a, b) => a + b, 0) / valves.length) : null;
   r.maxOvershoot = lastHeatEnd >= 0 ? round1(overshoot) : null;
   for (const k of ["hoursTooWarm", "hoursTooWarmValveClosed", "hoursTooCold", "hoursTooColdValveOpen"] as const) r[k] = round1(r[k]);
@@ -109,12 +142,18 @@ export function analyzeRegulation(samples: Sample[], room: string, hours = 48, n
   if (r.maxOvershoot !== null && r.maxOvershoot >= 1.5) {
     r.findings.push(`Nach dem Heizen schießt die Temperatur bis ${r.maxOvershoot} °C über das Soll hinaus. Bei Fußbodenheizung hilft früher aufhören: Regelung in der Homematic-App auf Fußbodenheizung stellen, Vorlauf kürzen.`);
   }
+  for (const m of r.missedTargets) {
+    r.findings.push(
+      `Die ${m.target} °C ab ${m.from} Uhr wurden nicht erreicht (höchstens ${m.maxActual} °C um ${m.maxAt} Uhr). Mehr Vorlauf oder das Zeitfenster kürzer bzw. niedriger planen.`,
+    );
+  }
   const perDay = (r.switches / r.hours) * 24;
   if (perDay > 24) r.findings.push(`Heizt sehr oft an und aus (${Math.round(perDay)}× pro Tag). Für Fußbodenheizung ungewöhnlich, Regelungsart in der Homematic-App prüfen.`);
 
   if (share(r.hoursTooWarm) >= 0.25) r.rating = "zu_warm";
   else if (share(r.hoursTooCold) >= 0.25) r.rating = "zu_kalt";
-  else if ((r.maxOvershoot ?? 0) >= 1.5 || perDay > 24 || r.withinPct < 50) r.rating = "schwankt";
+  else if ((r.maxOvershoot ?? 0) >= 1.5 || perDay > 24 || (r.withinPct ?? 100) < 50) r.rating = "schwankt";
+  else if (r.missedTargets.length) r.rating = "ziel_verfehlt";
   else r.rating = "gut";
   if (r.rating === "gut") r.findings.push(`Regelt gut: ${r.withinPct} % der Zeit höchstens 0,5 °C neben dem Soll.`);
   else if (!r.findings.length) r.findings.push(`Nur ${r.withinPct} % der Zeit nah am Soll (±0,5 °C).`);
@@ -122,6 +161,6 @@ export function analyzeRegulation(samples: Sample[], room: string, hours = 48, n
 }
 
 export function describeRegulation(reports: RegulationReport[]): string {
-  const label: Record<Rating, string> = { gut: "gut", zu_warm: "zu warm", zu_kalt: "zu kalt", schwankt: "schwankt", zu_wenig_daten: "zu wenig Daten" };
+  const label: Record<Rating, string> = { gut: "gut", zu_warm: "zu warm", zu_kalt: "zu kalt", schwankt: "schwankt", ziel_verfehlt: "Ziel nicht erreicht", zu_wenig_daten: "zu wenig Daten" };
   return reports.map((r) => `- ${r.room} (${r.hours} Std.): ${label[r.rating]}. ${r.findings.join(" ")}`).join("\n");
 }

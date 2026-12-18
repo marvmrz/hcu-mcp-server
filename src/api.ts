@@ -71,7 +71,7 @@ export function createApi(deps: ApiDeps) {
     };
   };
 
-  const VERDICT: Record<Rating, string | null> = { gut: "ok", zu_warm: "zu warm", zu_kalt: "zu kalt", schwankt: "schwingt", zu_wenig_daten: null };
+  const VERDICT: Record<Rating, string | null> = { gut: "ok", zu_warm: "zu warm", zu_kalt: "zu kalt", schwankt: "schwingt", ziel_verfehlt: "Ziel nicht erreicht", zu_wenig_daten: null };
   const regulationJson = (samples: Sample[], name: string, hours: number) => {
     const rep = analyzeRegulation(samples, name, hours);
     return { verdict: VERDICT[rep.rating], findings: rep.findings, report: rep };

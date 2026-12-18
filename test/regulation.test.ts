@@ -35,4 +35,21 @@ describe("Regelgüte", () => {
     expect(r.maxOvershoot).toBe(1.8);
     expect(r.rating).toBe("schwankt");
   });
+
+  it("verpasstes höheres Zeitfenster ist nicht zu kalt, sondern Ziel nicht erreicht", () => {
+    // Grund 21, 2 Std. Fenster 23 (06–08 Berlin = 05–07 UTC), Raum erreicht nur 21,8
+    const r = analyzeRegulation(
+      series(96, (i) => {
+        const h = new Date(now - (96 - i) * 900_000).getUTCHours();
+        const win = h >= 5 && h < 7;
+        return { room: "Bad", setPoint: win ? 23 : 21, actual: win ? 21.5 + (h - 5) * 0.3 : 21.1, valve: win ? 100 : 10 };
+      }),
+      "Bad",
+      48,
+      now,
+    );
+    expect(r.rating).toBe("ziel_verfehlt");
+    expect(r.hoursTooCold).toBe(0);
+    expect(r.findings[0]).toMatch(/Die 23 °C ab 06:00 Uhr wurden nicht erreicht/);
+  });
 });
