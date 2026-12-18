@@ -99,6 +99,7 @@ struct TrendSection: View {
             }
         }
         .chartYScale(domain: lo...hi)
+        .chartXScale(domain: range)
         .chartXAxis { xAxis }
         .chartYAxis {
             AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { v in
@@ -120,6 +121,7 @@ struct TrendSection: View {
             }
         }
         .chartYScale(domain: 0...100)
+        .chartXScale(domain: range)
         .chartYAxis {
             AxisMarks(position: .leading, values: [0, 100]) { v in
                 AxisValueLabel { if let d = v.as(Double.self) { Text(d == 0 ? "zu" : "auf") } }
@@ -131,14 +133,20 @@ struct TrendSection: View {
     }
 
     private var xAxis: some AxisContent {
-        AxisMarks(values: .automatic(desiredCount: 4)) { _ in
+        AxisMarks(values: .stride(by: hours <= 24 ? .hour : .day, count: hours <= 24 ? 6 : (hours <= 72 ? 1 : 2))) { _ in
             AxisGridLine().foregroundStyle(Theme.line)
             if hours <= 24 {
-                AxisValueLabel(format: .dateTime.hour().locale(Locale(identifier: "de_DE")))
+                AxisValueLabel(format: .dateTime.hour(.twoDigits(amPM: .omitted)).locale(Locale(identifier: "de_DE")))
             } else {
-                AxisValueLabel(format: .dateTime.weekday(.abbreviated).locale(Locale(identifier: "de_DE")))
+                AxisValueLabel(format: .dateTime.weekday(.abbreviated).day().locale(Locale(identifier: "de_DE")))
             }
         }
+    }
+
+    /// Immer der ganze gewählte Zeitraum, auch wenn erst wenige Stunden aufgezeichnet sind.
+    private var range: ClosedRange<Date> {
+        let end = Date()
+        return end.addingTimeInterval(-Double(hours) * 3600)...end
     }
 
     private func tooltip(_ p: RoomHistory.Point) -> some View {
