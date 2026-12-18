@@ -29,6 +29,8 @@ export interface RegulationReport {
   switches: number;
   /** Höhere Zeitfenster, deren Soll nie erreicht wurde */
   missedTargets: Array<{ from: string; target: number; maxActual: number; maxAt: string }>;
+  /** Bad/Dusche: Fenster, in denen der Raum das Soll nicht erreichte, der Boden aber genug geheizt wurde */
+  floorWarm: Array<{ from: string; heatHours: number }>;
   /** Klartext für Menschen */
   findings: string[];
 }
@@ -36,6 +38,10 @@ export interface RegulationReport {
 const STEP_H = 0.25;
 /** So lange nach einem Sollwertsprung zählt eine Abweichung in Sprungrichtung nicht (Fußbodenheizung ist träge). */
 const TRANSITION_MS = 4 * 3_600_000;
+/** Räume, in denen im höheren Zeitfenster ein warmer Boden zählt, nicht die Raumtemperatur */
+const FLOOR_COMFORT = /bad|dusche/i;
+/** So viele Stunden volle Heizleistung im Fenster (inkl. Vorlauf) gelten als "Boden warm" */
+const FLOOR_HOURS = 1.5;
 
 export function analyzeRegulation(samples: Sample[], room: string, hours = 48, now = Date.now()): RegulationReport {
   const key = roomKey(room).toLowerCase();
@@ -54,6 +60,7 @@ export function analyzeRegulation(samples: Sample[], room: string, hours = 48, n
     valveAvg: null,
     switches: 0,
     missedTargets: [],
+    floorWarm: [],
     findings: [],
   };
   if (ss.length < 16) {
@@ -73,12 +80,16 @@ export function analyzeRegulation(samples: Sample[], room: string, hours = 48, n
     if (!(jump[i].dir > 0 && jump[i].at === ss[i].t)) continue;
     let j = i;
     let best = ss[i];
+    let heat = 0;
     while (j < ss.length && ss[j].setPoint === ss[i].setPoint) {
       if (ss[j].actual! > best.actual!) best = ss[j];
+      heat += ((ss[j].valve ?? 0) / 100) * STEP_H;
       j++;
     }
     if (j >= ss.length && ss.at(-1)!.t - ss[i].t < TRANSITION_MS) continue; // läuft noch
-    if (best.actual! < ss[i].setPoint! - 0.5) {
+    if (best.actual! < ss[i].setPoint! - 0.5 && FLOOR_COMFORT.test(room) && heat >= FLOOR_HOURS) {
+      r.floorWarm.push({ from: fmt.format(new Date(ss[i].t)), heatHours: Math.round(heat * 10) / 10 });
+    } else if (best.actual! < ss[i].setPoint! - 0.5) {
       r.missedTargets.push({ from: fmt.format(new Date(ss[i].t)), target: ss[i].setPoint!, maxActual: best.actual!, maxAt: fmt.format(new Date(best.t)) });
     }
   }
@@ -144,8 +155,13 @@ export function analyzeRegulation(samples: Sample[], room: string, hours = 48, n
   }
   for (const m of r.missedTargets) {
     r.findings.push(
-      `Die ${m.target} °C ab ${m.from} Uhr wurden nicht erreicht (höchstens ${m.maxActual} °C um ${m.maxAt} Uhr). Mehr Vorlauf oder das Zeitfenster kürzer bzw. niedriger planen.`,
+      FLOOR_COMFORT.test(room)
+        ? `Die ${m.target} °C ab ${m.from} Uhr wurden nicht erreicht (höchstens ${m.maxActual} °C um ${m.maxAt} Uhr) und es wurde zu kurz geheizt, damit der Boden warm wird. Mehr Vorlauf hilft.`
+        : `Die ${m.target} °C ab ${m.from} Uhr wurden nicht erreicht (höchstens ${m.maxActual} °C um ${m.maxAt} Uhr). Mehr Vorlauf oder das Zeitfenster kürzer bzw. niedriger planen.`,
     );
+  }
+  for (const f of r.floorWarm) {
+    r.findings.push(`Ab ${f.from} Uhr ${f.heatHours} Std. voll geheizt: Der Boden war warm, auch wenn die Raumluft das Soll nicht ganz erreicht hat. Das passt.`);
   }
   const perDay = (r.switches / r.hours) * 24;
   if (perDay > 24) r.findings.push(`Heizt sehr oft an und aus (${Math.round(perDay)}× pro Tag). Für Fußbodenheizung ungewöhnlich, Regelungsart in der Homematic-App prüfen.`);

@@ -94,7 +94,7 @@ export const DEFAULT_AI: AiData = {
   wishes:
     "Fußbodenheizung, sehr träge. Schlafzimmer so kalt wie möglich (dort ist es immer zu warm). " +
     "Wohnräume tagsüber an Werktagen nicht warm, weil wir im Büro (Homeoffice) oder auf der Arbeit sind. " +
-    "Bad morgens warm.",
+    "Bad morgens warm (vor allem der Boden, die Raumtemperatur ist dort zweitrangig).",
   log: [],
   lastRunAt: 0,
 };
@@ -173,6 +173,7 @@ So arbeitest du:
 - Halte dich an die Wünsche des Haushalts. Wenn Wünsche und Messwerte sich widersprechen, schreib das in die Zusammenfassung statt hart einzugreifen.
 - Jede Änderung braucht eine kurze, konkrete Begründung mit Messwerten.
 - Temperatur-Offset (Thermostat misst systematisch falsch): Ohne Vergleichsmessung lässt sich das nicht sicher erkennen. Gibt es Vergleichsmessungen mit einer Empfehlung, nenne sie in der Zusammenfassung. Den Offset kannst du nicht selbst setzen, er wird in der Homematic-IP-App in den Einstellungen des Thermostats eingetragen.
+- Bad und Dusche morgens: Entscheidend ist ein warmer Boden, nicht dass die Raumluft das Soll erreicht. Der Boden ist warm, wenn vor und im Zeitfenster lange genug (rund 1,5 Stunden volle Leistung) geheizt wurde. Fehlt das, verlängere den Vorlauf; erhöhe dort nicht das Soll, nur weil die Raumtemperatur es nicht erreicht.
 - Regelgüte: Im Zustand steht pro Raum eine Auswertung der letzten 48 Stunden (wie gut das Thermostat sein Soll hält). Auffälligkeiten (zu warm, zu kalt, schwankt) nennst du in der Zusammenfassung mit einer konkreten Empfehlung. Was du über den Heizplan lösen kannst (Vorlauf, Grundtemperatur), machst du in kleinen Schritten. Was nur vor Ort geht (Stellantrieb, Verteiler, Wärmepumpe, Einstellungen in der Homematic-App), empfiehlst du nur.
 - Schließe mit einer Zusammenfassung in 1 bis 3 Sätzen auf Deutsch, für den Haushalt verständlich.`;
 
@@ -182,6 +183,7 @@ Du kannst den Zustand lesen, den Verlauf ansehen, einen Raum vorübergehend wär
 Ändere nur, worum gebeten wird. Bei dauerhaften Planänderungen sag kurz, was du geändert hast. Weise darauf hin, dass Fußbodenheizung Stunden braucht, wenn das für die Erwartung wichtig ist.
 Markdown (fett, kurze Listen) ist erlaubt, halte Antworten aber knapp.
 
+Bad und Dusche morgens: Dort zählt ein warmer Boden, nicht die Raumtemperatur. Erreicht die Luft das Soll nicht, obwohl lange genug geheizt wurde, ist das in Ordnung.
 Regelung: Im Zustand steht pro Raum, wie gut das Thermostat in den letzten 48 Stunden sein Soll gehalten hat. Fragt jemand, ob die Regelung passt, erkläre das anhand dieser Auswertung und des Verlaufs (get_history) in einfachen Worten und sag, was man tun kann. Bei weniger als einem Tag Messwerten sag ehrlich, dass die Aussage noch vorläufig ist.
 
 Reaktionen: Du kannst mit dem Werkzeug react ein Emoji auf die letzte Nachricht setzen, wie in einem Messenger. Sparsam und passend, z. B. 👍 bei Bestätigung oder Dank, 😄 bei einem Witz, 🔥 wenn es wärmer werden soll, 🥶 bei „mir ist kalt“. Nicht bei jeder Nachricht. Eine Textantwort schreibst du trotzdem immer.
