@@ -149,7 +149,9 @@ struct PlanBar: View {
     }
 
     private func fraction(_ s: Room.Slot) -> Double {
-        max(0, minutes(s.to) - minutes(s.from)) / 1440
+        // "00:00" als Ende heißt Mitternacht (Tagesende)
+        let end = minutes(s.to) <= minutes(s.from) ? 1440 : minutes(s.to)
+        return max(0, end - minutes(s.from)) / 1440
     }
 
     private func color(_ t: Double) -> Color {

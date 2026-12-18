@@ -86,7 +86,14 @@ final class LiveService: HomeService, @unchecked Sendable {
     }
 
     private func send<T: Decodable, B: Encodable>(_ path: String, method: String, body: B?) async throws -> T {
-        var request = URLRequest(url: baseURL.appending(path: "api/v1/" + path))
+        // Query getrennt anhängen, sonst wird "?" im Pfad kodiert (%3F)
+        let parts = path.split(separator: "?", maxSplits: 1).map(String.init)
+        var url = baseURL.appending(path: "api/v1/" + parts[0])
+        if parts.count > 1, var c = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            c.percentEncodedQuery = parts[1]
+            url = c.url ?? url
+        }
+        var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "accept")
         if let body {
