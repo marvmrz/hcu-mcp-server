@@ -11,6 +11,11 @@ struct TrendSection: View {
     @State private var history: RoomHistory?
     @State private var failed = false
     @State private var selected: Date?
+    // Zoom mit zwei Fingern: sichtbare Spanne in Sekunden, linker Rand, Ende des Zeitraums
+    @State private var visible: TimeInterval = 24 * 3600
+    @State private var zoomBase: TimeInterval?
+    @State private var scrollX = Date()
+    @State private var end = Date()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -30,9 +35,13 @@ struct TrendSection: View {
                 if let h = history, h.points.count > 1 {
                     verdictRow(h)
                     legend
-                    tempChart(h.points)
-                    Text("Ventil").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondary)
-                    valveChart(h.points)
+                    Group {
+                        tempChart(h.points)
+                        Text("Ventil").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondary)
+                        valveChart(h.points)
+                    }
+                    .simultaneousGesture(zoom)
+                    .onTapGesture(count: 2) { withAnimation { resetZoom() } }
                     if let s = h.stats { statsRow(s) }
                     ForEach(h.findings ?? [], id: \.self) { f in
                         Label { MarkdownText(text: f, selectable: false) } icon: { Image(systemName: "lightbulb") }
@@ -100,6 +109,9 @@ struct TrendSection: View {
         }
         .chartYScale(domain: lo...hi)
         .chartXScale(domain: range)
+        .chartScrollableAxes(.horizontal)
+        .chartXVisibleDomain(length: visible)
+        .chartScrollPosition(x: $scrollX)
         .chartXAxis { xAxis }
         .chartYAxis {
             AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { v in
@@ -122,6 +134,9 @@ struct TrendSection: View {
         }
         .chartYScale(domain: 0...100)
         .chartXScale(domain: range)
+        .chartScrollableAxes(.horizontal)
+        .chartXVisibleDomain(length: visible)
+        .chartScrollPosition(x: $scrollX)
         .chartYAxis {
             AxisMarks(position: .leading, values: [0, 100]) { v in
                 AxisValueLabel { if let d = v.as(Double.self) { Text(d == 0 ? "zu" : "auf") } }
@@ -133,9 +148,12 @@ struct TrendSection: View {
     }
 
     private var xAxis: some AxisContent {
-        AxisMarks(values: .stride(by: hours <= 24 ? .hour : .day, count: hours <= 24 ? 6 : (hours <= 72 ? 1 : 2))) { _ in
+        let h = visible / 3600
+        let unit: Calendar.Component = h <= 30 ? .hour : .day
+        let count = h <= 3 ? 1 : h <= 8 ? 2 : h <= 30 ? 6 : h <= 80 ? 1 : 2
+        return AxisMarks(values: .stride(by: unit, count: count)) { _ in
             AxisGridLine().foregroundStyle(Theme.line)
-            if hours <= 24 {
+            if h <= 30 {
                 AxisValueLabel(format: .dateTime.hour(.twoDigits(amPM: .omitted)).locale(Locale(identifier: "de_DE")))
             } else {
                 AxisValueLabel(format: .dateTime.weekday(.abbreviated).day().locale(Locale(identifier: "de_DE")))
@@ -145,8 +163,29 @@ struct TrendSection: View {
 
     /// Immer der ganze gewählte Zeitraum, auch wenn erst wenige Stunden aufgezeichnet sind.
     private var range: ClosedRange<Date> {
-        let end = Date()
-        return end.addingTimeInterval(-Double(hours) * 3600)...end
+        end.addingTimeInterval(-Double(hours) * 3600)...end
+    }
+
+    private var full: TimeInterval { Double(hours) * 3600 }
+
+    /// Zwei Finger auseinander = hineinzoomen (bis 1 Stunde), zusammen = heraus. Mitte bleibt stehen.
+    private var zoom: some Gesture {
+        MagnifyGesture()
+            .onChanged { v in
+                let base = zoomBase ?? visible
+                if zoomBase == nil { zoomBase = visible }
+                let center = scrollX.addingTimeInterval(visible / 2)
+                let new = min(full, max(3600, base / v.magnification))
+                visible = new
+                let lead = center.addingTimeInterval(-new / 2)
+                scrollX = min(max(lead, range.lowerBound), end.addingTimeInterval(-new))
+            }
+            .onEnded { _ in zoomBase = nil }
+    }
+
+    private func resetZoom() {
+        visible = full
+        scrollX = range.lowerBound
     }
 
     private func tooltip(_ p: RoomHistory.Point) -> some View {
@@ -196,6 +235,8 @@ struct TrendSection: View {
 
     private func load() async {
         failed = false
+        end = Date()
+        resetZoom()
         do {
             history = try await model.service.history(room: roomId, hours: hours)
         } catch {
