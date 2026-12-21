@@ -118,6 +118,14 @@ describe("App-API", () => {
     expect(r.body.stats).toHaveProperty("inBand");
   });
 
+  it("liefert Widget-Daten", async () => {
+    const r = await get("/api/v1/widget");
+    expect(r.status).toBe(200);
+    expect(r.body.rooms.length).toBeGreaterThan(0);
+    expect(r.body).toHaveProperty("mode.vacation");
+    expect(r.body.presence).toHaveProperty("total");
+  });
+
   it("liefert Wetter", async () => {
     const r = await get("/api/v1/weather");
     expect(r.status).toBe(200);

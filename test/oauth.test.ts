@@ -213,6 +213,21 @@ describe("Anmeldung", () => {
     expect(r.status).toBe(400);
   });
 
+  it("Widget-Token: ersetzt das alte, überlebt Refresh, endet mit dem Zugang", async () => {
+    const { clientId, tok } = await login();
+    const info = oauth.accessInfo(tok.access_token)!;
+    const w1 = oauth.issueWidgetToken(info.clientId, info.device);
+    expect(oauth.widgetInfo(w1)?.device).toBe(info.device);
+    const w2 = oauth.issueWidgetToken(info.clientId, info.device);
+    expect(oauth.widgetInfo(w1)).toBeNull();
+    expect(oauth.widgetInfo(w2)).not.toBeNull();
+    await token({ grant_type: "refresh_token", refresh_token: tok.refresh_token, client_id: clientId });
+    expect(oauth.widgetInfo(w2)).not.toBeNull();
+    expect(oauth.verifyAccessToken(w2)).toBe(false); // kein normales Token
+    oauth.revokeAll();
+    expect(oauth.widgetInfo(w2)).toBeNull();
+  });
+
   it("merkt sich den Namen des Zugangs über Refreshs hinweg", async () => {
     oauth.revokeAll();
     const clientId = await register();

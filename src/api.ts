@@ -244,6 +244,41 @@ export function createApi(deps: ApiDeps) {
       }
     }
 
+    if (method === "GET" && parts[0] === "widget") {
+      await ready();
+      const st = deps.hcu.state;
+      const w: any = (st?.home as any)?.weather;
+      const o = absenceOverride(st);
+      const people = Object.values(deps.presence.data.people);
+      const last = deps.ai.data.log.filter((e) => !e.trigger.startsWith("Chat") && !e.error).at(-1);
+      const short = (t: string) => {
+        const plain = t.replace(/[*_#`>]/g, "").replace(/^\s*[-•]\s*/gm, "").replace(/\s+/g, " ").trim();
+        const first = plain.split(/(?<=[.!?])\s/)[0] ?? plain;
+        return first.length > 90 ? `${first.slice(0, 89).trimEnd()}…` : first;
+      };
+      return {
+        updatedAt: new Date().toISOString(),
+        rooms: heatingRooms(st)
+          .filter((r) => !r.standalone)
+          .map((r) => ({
+            id: r.id,
+            name: roomKey(r.name),
+            actual: r.actualTemperature,
+            target: r.setPointTemperature,
+            humidity: r.humidity,
+            heating: (r.valvePosition ?? 0) > 0 || r.heatingOn === true,
+            valve: r.valvePosition === null ? null : Math.round(r.valvePosition) / 100,
+          })),
+        outdoor: w && typeof w.temperature === "number" ? { temp: Math.round(w.temperature * 10) / 10, condition: w.weatherCondition ?? null, daytime: w.weatherDayTime ?? null } : null,
+        mode: {
+          vacation: o?.mode === "vacation" ? { until: o.until, temp: o.temp } : null,
+          eco: o?.mode === "eco" ? { until: o.until, temp: o.temp } : null,
+        },
+        presence: { home: people.filter((p) => p.state !== "away").length, total: people.length },
+        ai: deps.ai.hasKey ? { enabled: deps.ai.data.enabled, summaryShort: last ? short(last.summary) : null } : null,
+      };
+    }
+
     if (method === "GET" && parts[0] === "weather") {
       await ready();
       const home: any = deps.hcu.state?.home ?? {};

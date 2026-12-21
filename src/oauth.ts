@@ -26,6 +26,8 @@ interface RefreshEntry {
 export interface OAuthData {
   clients: Record<string, Client>;
   refresh: Record<string, RefreshEntry>;
+  /** Nur-Lese-Tokens für iPhone-Widgets (Hash -> Zugang), eines pro Gerät */
+  widget?: Record<string, { clientId: string; device: string; since: number }>;
 }
 interface PendingCode {
   clientId: string;
@@ -345,6 +347,24 @@ export class OAuthServer {
     return fail("unsupported_grant_type");
   }
 
+  /** Langlebiges Nur-Lese-Token für das Widget; ersetzt ein älteres desselben Geräts. */
+  issueWidgetToken(clientId: string, device: string): string {
+    const raw = token();
+    const data = this.opts.store.get();
+    const widget = Object.fromEntries(Object.entries(data.widget ?? {}).filter(([, w]) => !(w.device === device && w.clientId === clientId)));
+    widget[sha(raw)] = { clientId, device, since: this.now() };
+    this.opts.store.update({ widget } as Partial<OAuthData>);
+    return raw;
+  }
+
+  /** Gerät zu einem Widget-Token, solange der Zugang (Refresh-Token) noch besteht. */
+  widgetInfo(raw: string): { device: string } | null {
+    const w = this.opts.store.get().widget?.[sha(raw)];
+    if (!w) return null;
+    const alive = Object.values(this.opts.store.get().refresh).some((e) => e.clientId === w.clientId && (e.device ?? "Unbenannt") === w.device && e.exp > this.now());
+    return alive ? { device: w.device } : null;
+  }
+
   /** Angemeldete Zugänge (ein Eintrag pro gültigem Refresh-Token). */
   listDevices(): Array<{ device: string; since: number }> {
     return Object.values(this.opts.store.get().refresh)
@@ -357,7 +377,7 @@ export class OAuthServer {
   revokeAll(): void {
     this.access.clear();
     this.codes.clear();
-    this.opts.store.update({ refresh: {} } as Partial<OAuthData>);
+    this.opts.store.update({ refresh: {}, widget: {} } as Partial<OAuthData>);
   }
 }
 

@@ -71,6 +71,15 @@ export function startHttpServer(opts: HttpOptions): Promise<Server> {
       if (path === "/health") return send(res, 200, opts.health());
       if (opts.oauth && (await opts.oauth.handle(req, res))) return;
       if (opts.api && (path === "/api/v1" || path.startsWith("/api/v1/"))) {
+        const bearer = (req.headers.authorization ?? "").startsWith("Bearer ") ? (req.headers.authorization ?? "").slice(7).trim() : "";
+        if (path === "/api/v1/widget-token" && req.method === "POST" && opts.oauth) {
+          const info = opts.oauth.accessInfo(bearer);
+          if (!info) return send(res, 401, { error: "Bitte neu anmelden." });
+          return send(res, 200, { token: opts.oauth.issueWidgetToken(info.clientId, info.device) });
+        }
+        // Widget-Token: nur Lesen, nur /api/v1/widget
+        const widgetDevice = path === "/api/v1/widget" && req.method === "GET" ? opts.oauth?.widgetInfo(bearer)?.device : undefined;
+        if (widgetDevice) return await opts.api.handle(req, res, undefined, widgetDevice);
         const device = deviceFor(req, opts.secret, opts.oauth);
         if (!device) {
           const headers: Record<string, string> = { "content-type": "application/json" };
