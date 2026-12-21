@@ -202,23 +202,43 @@ export class History {
     if (!fresh.length) return;
     const cutoff = now - HISTORY_DAYS * 86_400_000;
     const samples = [...this.store.get().samples.filter((s) => s.t >= cutoff), ...fresh];
-    // Tageswerte
-    const day = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" }).format(new Date(now));
+    // Tageswerte: Räume aus den 15-Minuten-Werten neu berechnen (deckt 7 Tage rückwirkend ab),
+    // Außen läuft fortlaufend mit, weil es dafür keine alten Werte gibt.
+    const dayOf = (t: number) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" }).format(new Date(t));
+    const day = dayOf(now);
     const daily = { ...(this.store.get().daily ?? {}) };
+    const byDay = new Map<string, Record<string, DayStat>>();
+    for (const smp of samples) {
+      if (typeof smp.actual !== "number") continue;
+      const d = dayOf(smp.t);
+      const rec = byDay.get(d) ?? {};
+      const cur = rec[smp.room];
+      const n = (cur?.n ?? 0) + 1;
+      const heat = typeof smp.valve === "number" ? (smp.valve / 100) * (SAMPLE_MINUTES / 60) : 0;
+      rec[smp.room] = {
+        min: Math.min(cur?.min ?? smp.actual, smp.actual),
+        max: Math.max(cur?.max ?? smp.actual, smp.actual),
+        avg: ((cur?.avg ?? 0) * (n - 1) + smp.actual) / n,
+        n,
+        heatHours: (cur?.heatHours ?? 0) + heat,
+      };
+      byDay.set(d, rec);
+    }
+    for (const [d, rec] of byDay) {
+      const outdoorStat = daily[d]?.[OUTDOOR];
+      const rounded = Object.fromEntries(
+        Object.entries(rec).map(([k, v]) => [k, { ...v, avg: Math.round(v.avg! * 100) / 100, heatHours: Math.round(v.heatHours! * 100) / 100 }]),
+      );
+      daily[d] = { ...(daily[d] ?? {}), ...rounded, ...(outdoorStat ? { [OUTDOOR]: outdoorStat } : {}) };
+    }
     const today = { ...(daily[day] ?? {}) };
-    const add = (room: string, v: number | null | undefined, heat?: number | null) => {
+    const add = (room: string, v: number | null | undefined) => {
       if (typeof v !== "number") return;
       const cur = today[room];
       const n = (cur?.n ?? 0) + 1;
       const avg = Math.round((((cur?.avg ?? v) * (n - 1) + v) / n) * 100) / 100;
-      today[room] = cur
-        ? { min: Math.min(cur.min, v), max: Math.max(cur.max, v), heatHours: cur.heatHours, avg, n }
-        : { min: v, max: v, heatHours: room === OUTDOOR ? undefined : 0, avg: v, n: 1 };
-      if (typeof heat === "number" && room !== OUTDOOR) {
-        today[room].heatHours = Math.round(((today[room].heatHours ?? 0) + (heat / 100) * (SAMPLE_MINUTES / 60)) * 100) / 100;
-      }
+      today[room] = cur ? { min: Math.min(cur.min, v), max: Math.max(cur.max, v), avg, n } : { min: v, max: v, avg: v, n: 1 };
     };
-    for (const f of fresh) add(f.room, f.actual, f.valve);
     add(OUTDOOR, outdoorTemperature(state));
     daily[day] = today;
     const keep = Object.keys(daily).sort().slice(-DAILY_DAYS);

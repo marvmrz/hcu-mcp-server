@@ -202,4 +202,13 @@ describe("Gedächtnis", () => {
     expect(h.outdoor).toHaveLength(2);
     expect(h.dailyTable("Bad", 7)).toMatch(/2026-12-18 \| Bad \| 19.9 \| 20.2 \| 20.4/);
   });
+
+  it("rechnet zurückliegende Tage aus den 15-Minuten-Werten nach", () => {
+    const dir = mkdtempSync(join(tmpdir(), "day-"));
+    const old = [0, 1, 2, 3].map((i) => ({ t: new Date("2026-12-17T12:00:00Z").getTime() + i * 900_000, room: "Bad", actual: 20 + i, setPoint: 21, valve: 100 }));
+    const h = new History(new JsonStore<HistoryData>(join(dir, "h.json"), { samples: old }));
+    h.record(state, new Date("2026-12-18T10:00:00Z").getTime());
+    expect(h.daily["2026-12-17"]["Bad"]).toMatchObject({ min: 20, max: 23, avg: 21.5, heatHours: 1 });
+    expect(h.daily["2026-12-18"]["Bad"]).toMatchObject({ min: 20.4, max: 20.4 });
+  });
 });
