@@ -1,6 +1,7 @@
 import CoreLocation
 import Foundation
 import Observation
+import UIKit
 
 /// Geofencing: zwei Kreise um die Wohnung.
 /// - klein (150 m): drin = zu Hause, raus = unterwegs
@@ -15,7 +16,8 @@ final class PresenceMonitor: NSObject, CLLocationManagerDelegate {
     var authorization: CLAuthorizationStatus
     var homeLocation: CLLocationCoordinate2D?
     var lastState: PresenceState?
-    var onChange: ((PresenceState) -> Void)?
+    /// Meldet den Zustand an den Server. Gibt true zurück, wenn es angekommen ist.
+    var onChange: (@MainActor (PresenceState) async -> Bool)?
 
     private static let homeRadius: CLLocationDistance = 150
     private var pendingSaveHome = false
@@ -28,6 +30,18 @@ final class PresenceMonitor: NSObject, CLLocationManagerDelegate {
         if let raw = defaults.string(forKey: "presence.last") { lastState = PresenceState(rawValue: raw) }
         super.init()
         manager.delegate = self
+        // Kreise und Ersatz-Überwachung nach jedem Start sicherstellen (auch bei Start im Hintergrund).
+        if isActive {
+            manager.startMonitoringSignificantLocationChanges()
+            for region in manager.monitoredRegions where region.identifier == "home" { manager.requestState(for: region) }
+        }
+    }
+
+    /// Beim Öffnen der App: aktuellen Ort prüfen und unzugestellte Meldung nachholen.
+    func sync() {
+        guard isActive else { return }
+        manager.requestLocation()
+        flushPending()
     }
 
     var isActive: Bool { homeLocation != nil && authorization == .authorizedAlways }
@@ -54,10 +68,14 @@ final class PresenceMonitor: NSObject, CLLocationManagerDelegate {
         far.notifyOnExit = false
         manager.startMonitoring(for: near)
         manager.startMonitoring(for: far)
+        // Ersatz: grobe Standortwechsel (ca. 500 m) wecken die App auch, falls ein Kreis-Ereignis ausbleibt.
+        manager.startMonitoringSignificantLocationChanges()
+        manager.requestState(for: near)
     }
 
     func stop() {
         for region in manager.monitoredRegions { manager.stopMonitoring(for: region) }
+        manager.stopMonitoringSignificantLocationChanges()
         homeLocation = nil
         defaults.removeObject(forKey: "home.lat")
         defaults.removeObject(forKey: "home.lon")
@@ -69,7 +87,36 @@ final class PresenceMonitor: NSObject, CLLocationManagerDelegate {
         guard state != lastState else { return }
         lastState = state
         defaults.set(state.rawValue, forKey: "presence.last")
-        onChange?(state)
+        defaults.set(state.rawValue, forKey: "presence.pending")
+        flushPending()
+    }
+
+    /// Schickt die letzte noch nicht bestätigte Meldung. Holt sich dafür Zeit im Hintergrund.
+    private func flushPending() {
+        guard let raw = defaults.string(forKey: "presence.pending"), let state = PresenceState(rawValue: raw), let send = onChange else { return }
+        var task = UIBackgroundTaskIdentifier.invalid
+        task = UIApplication.shared.beginBackgroundTask(withName: "presence") {
+            UIApplication.shared.endBackgroundTask(task)
+        }
+        Task { @MainActor in
+            if await send(state), self.defaults.string(forKey: "presence.pending") == raw {
+                self.defaults.removeObject(forKey: "presence.pending")
+            }
+            UIApplication.shared.endBackgroundTask(task)
+        }
+    }
+
+    /// Zustand aus einem Standort ableiten (für grobe Standortwechsel und das Prüfen beim Öffnen).
+    private func evaluate(_ location: CLLocation) {
+        guard let home = homeLocation else { return }
+        // Ungenaue Werte (z. B. nur Funkzelle) nicht für "zu Hause" nutzen.
+        let distance = location.distance(from: CLLocation(latitude: home.latitude, longitude: home.longitude))
+        if distance <= Self.homeRadius && location.horizontalAccuracy <= 100 {
+            report(.home)
+        } else if distance > Self.homeRadius + max(location.horizontalAccuracy, 100), lastState != .approaching {
+            // "Auf dem Heimweg" nicht durch einen groben Standort wieder auf "unterwegs" setzen.
+            report(.away)
+        }
     }
 
     // MARK: CLLocationManagerDelegate
@@ -91,7 +138,7 @@ final class PresenceMonitor: NSObject, CLLocationManagerDelegate {
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let location = locations.last else { return }
         Task { @MainActor in
-            guard self.pendingSaveHome else { return }
+            guard self.pendingSaveHome else { self.evaluate(location); return }
             self.pendingSaveHome = false
             self.homeLocation = location.coordinate
             self.defaults.set(location.coordinate.latitude, forKey: "home.lat")
@@ -105,6 +152,11 @@ final class PresenceMonitor: NSObject, CLLocationManagerDelegate {
     nonisolated func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) {
         let id = region.identifier
         Task { @MainActor in self.report(id == "home" ? .home : .approaching) }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didDetermineState state: CLRegionState, for region: CLRegion) {
+        guard region.identifier == "home", state != .unknown else { return }
+        Task { @MainActor in self.report(state == .inside ? .home : .away) }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didExitRegion region: CLRegion) {

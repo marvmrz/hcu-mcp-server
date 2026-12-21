@@ -41,7 +41,8 @@ final class AppModel {
             phase = .signedOut
         }
         presence.onChange = { [weak self] state in
-            Task { try? await self?.service.reportPresence(state) }
+            guard let self, !self.isDemo, self.phase != .signedOut else { return false }
+            do { try await self.service.reportPresence(state); return true } catch { return false }
         }
     }
 
