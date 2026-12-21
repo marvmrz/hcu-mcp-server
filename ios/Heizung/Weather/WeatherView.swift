@@ -345,6 +345,10 @@ struct WeatherView: View {
                     }
                     Spacer()
                 }
+                if RadarStatus.shared.failed > 0 {
+                    Text("Karte: \(RadarStatus.shared.failed) Kacheln nicht geladen (\(RadarStatus.shared.lastError ?? "?")), \(RadarStatus.shared.loaded) geladen")
+                        .font(.caption2).foregroundStyle(Theme.accent)
+                }
                 if layers.contains(.radar) {
                     HStack(spacing: 10) {
                         Text("−1 h").font(.caption2).foregroundStyle(Theme.secondary)

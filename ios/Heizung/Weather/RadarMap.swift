@@ -1,4 +1,5 @@
 import MapKit
+import Observation
 import SwiftUI
 
 /// Kartenebenen vom DWD-Geodienst (WMS), als Kacheln über Apple-Karten gelegt.
@@ -23,6 +24,28 @@ final class DWDTileOverlay: MKTileOverlay {
         tileSize = CGSize(width: 256, height: 256)
         minimumZ = 1
         maximumZ = 19   // WMS rendert jede Zoomstufe selbst, also nicht begrenzen
+    }
+
+    /// Kacheln selbst laden, damit Fehler sichtbar werden (Status unter der Karte).
+    override func loadTile(at path: MKTileOverlayPath, result: @escaping (Data?, Error?) -> Void) {
+        var req = URLRequest(url: url(forTilePath: path))
+        req.setValue("Heizung-App (iOS)", forHTTPHeaderField: "User-Agent")
+        req.timeoutInterval = 20
+        let tileURL = req.url?.absoluteString ?? ""
+        URLSession.shared.dataTask(with: req) { data, response, error in
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let type = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type") ?? ""
+            let ok = error == nil && code == 200 && type.hasPrefix("image")
+            if !ok {
+                let detail = error?.localizedDescription ?? "HTTP \(code) \(type)"
+                print("DWD-Kachel fehlgeschlagen: \(detail) \(tileURL)")
+                Task { @MainActor in RadarStatus.shared.fail(detail) }
+                result(nil, error ?? URLError(.badServerResponse))
+            } else {
+                Task { @MainActor in RadarStatus.shared.loaded += 1 }
+                result(data, nil)
+            }
+        }.resume()
     }
 
     override func url(forTilePath path: MKTileOverlayPath) -> URL {
@@ -102,4 +125,15 @@ enum RadarClock {
         let t = now.addingTimeInterval(-10 * 60).timeIntervalSince1970
         return Date(timeIntervalSince1970: (t / 300).rounded(.down) * 300)
     }
+}
+
+@MainActor
+@Observable
+final class RadarStatus {
+    static let shared = RadarStatus()
+    var loaded = 0
+    var failed = 0
+    var lastError: String?
+    func fail(_ e: String) { failed += 1; lastError = e }
+    func reset() { loaded = 0; failed = 0; lastError = nil }
 }
