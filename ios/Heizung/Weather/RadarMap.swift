@@ -21,8 +21,8 @@ final class DWDTileOverlay: MKTileOverlay {
         super.init(urlTemplate: nil)
         canReplaceMapContent = false
         tileSize = CGSize(width: 256, height: 256)
-        minimumZ = 4
-        maximumZ = 12
+        minimumZ = 1
+        maximumZ = 19   // WMS rendert jede Zoomstufe selbst, also nicht begrenzen
     }
 
     override func url(forTilePath path: MKTileOverlayPath) -> URL {
