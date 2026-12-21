@@ -96,7 +96,10 @@ enum WidgetStore {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "authorization")
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return snapshot }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            // Zugang weg: Schlüssel verwerfen, die App holt beim nächsten Öffnen einen neuen.
+            if status == 401 { self.token = nil }
+            guard status == 200 else { return snapshot }
             let fresh = try decoder.decode(WidgetData.self, from: data)
             snapshot = fresh
             return fresh
