@@ -161,3 +161,43 @@ describe("KI-Manager", () => {
     expect(offsetAdvice([m(20, 22), m(21, 20)], "Bad").recommend).toBeNull();
   });
 });
+
+describe("Gedächtnis", () => {
+  it("parst Ortszeit", async () => {
+    const { parseLocalTime } = await import("../src/ai-manager.js");
+    expect(new Date(parseLocalTime("2026-12-24 18:00")).toISOString()).toBe("2026-12-24T17:00:00.000Z");
+    expect(new Date(parseLocalTime("2026-07-01T12:00")).toISOString()).toBe("2026-07-01T10:00:00.000Z");
+  });
+
+  it("speichert Notiz und Erinnerung, meldet sich zur Zeit von selbst", async () => {
+    const { ai, requests, advance } = setup([
+      toolUse("save_note", { text: "Urlaub bis 28.12., Abkühlung beobachten" }),
+      toolUse("set_reminder", { time: "2026-12-18 12:00", task: "Abkühlung zusammenfassen" }),
+      done("Mach ich."),
+      done("Die Räume sind um 1 °C abgekühlt."),
+    ]);
+    await ai.chat([{ role: "user", text: "Merk dir das" }], "iPhone");
+    expect(ai.data.notes?.[0].text).toMatch(/Urlaub/);
+    expect(ai.data.reminders?.[0].due).toBe("2026-12-18T11:00:00.000Z");
+    await ai.tick(); // 06:00 Berlin: noch nicht fällig, Manager aus -> nichts
+    expect(requests.length).toBe(3);
+    advance(6 * 3600_000);
+    await ai.tick();
+    expect(requests.length).toBe(4);
+    expect(requests[3].messages[0].content).toMatch(/Erinnerung ist fällig.*Abkühlung zusammenfassen/s);
+    expect(requests[3].messages[0].content).toMatch(/Urlaub bis 28\.12\./);
+    expect(ai.data.reminders?.[0].doneAt).toBeTruthy();
+    expect(ai.data.log.at(-1)!.summary).toMatch(/abgekühlt/);
+  });
+
+  it("sammelt Tageswerte mit Außentemperatur", () => {
+    const dir = mkdtempSync(join(tmpdir(), "day-"));
+    const h = new History(new JsonStore<HistoryData>(join(dir, "h.json"), { samples: [] }));
+    const st = { ...state, home: { ...(state as any).home, weather: { temperature: 4.76 } } } as any;
+    h.record(st, new Date("2026-12-18T10:00:00Z").getTime());
+    h.record({ ...st, groups: { g1: { ...(st.groups.g1), actualTemperature: 19.9 } } }, new Date("2026-12-18T11:00:00Z").getTime());
+    expect(h.daily["2026-12-18"]["Bad"]).toMatchObject({ min: 19.9, max: 20.4 });
+    expect(h.daily["2026-12-18"]["Außen"]).toMatchObject({ min: 4.8, max: 4.8 });
+    expect(h.dailyTable("Bad", 7)).toMatch(/2026-12-18 \| Bad \| 19.9 \| 20.4/);
+  });
+});

@@ -7,7 +7,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { HcuClient } from "./hcu/client.js";
 import { HeatingService, findRoom, heatingRooms, homeClimate, type HeatingRoom } from "./heating.js";
 import { roomKey, type Scheduler } from "./schedule.js";
-import { deviceOffset, offsetAdvice, type AiManager, type Sample } from "./ai-manager.js";
+import { deviceOffset, offsetAdvice, outdoorTemperature, type AiManager, type Sample } from "./ai-manager.js";
 import type { Presence, PresenceState } from "./presence.js";
 import type { Updater } from "./update/updater.js";
 import { listDisplays, type DisplayScheduler } from "./displays.js";
@@ -213,6 +213,14 @@ export function createApi(deps: ApiDeps) {
           ...aiSummary(),
           log,
           next: deps.scheduler.upcoming(24),
+          notes: (d.notes ?? []).map((n) => ({ id: n.id, at: n.at, text: n.text })),
+          reminders: (d.reminders ?? []).filter((r) => !r.doneAt).map((r) => ({ id: r.id, due: r.due, task: r.task })),
+          reports: d.log
+            .filter((e) => e.trigger.startsWith("Erinnerung"))
+            .slice(-10)
+            .reverse()
+            .map((e) => ({ at: e.at, task: e.trigger.replace(/^Erinnerung: /, ""), text: e.error ? `Fehler: ${e.error}` : e.summary })),
+          outdoor: outdoorTemperature(deps.hcu.state),
           regulation: heatingRooms(deps.hcu.state)
             .filter((r) => !r.standalone)
             .map((r) => ({ roomId: r.id, room: roomKey(r.name), ...regulationJson(deps.ai.samples, r.name, 48), report: undefined })),
@@ -228,6 +236,13 @@ export function createApi(deps: ApiDeps) {
         deps.ai.update({ enabled: b.enabled === true });
         return aiSummary();
       }
+    }
+
+    if (method === "GET" && parts[0] === "daily") {
+      const days = Math.min(180, Math.max(1, Number(query.get("days")) || 30));
+      const daily = deps.ai.daily;
+      const dates = Object.keys(daily).sort().slice(-days);
+      return { days: dates.map((date) => ({ date, rooms: daily[date] })) };
     }
 
     if (method === "POST" && parts[0] === "chat") {

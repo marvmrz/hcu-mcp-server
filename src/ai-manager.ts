@@ -57,6 +57,40 @@ export interface AiData {
   knownWarmRooms?: string[];
   /** Weitere geklärte Fakten vor Ort (Freitext) */
   knownFacts?: string;
+  /** Notizen der KI mit Datum */
+  notes?: Note[];
+  /** Erinnerungen: zur Zeit due meldet sich die KI mit einer Zusammenfassung */
+  reminders?: Reminder[];
+}
+
+export interface Note {
+  id: number;
+  at: string;
+  text: string;
+}
+
+export interface Reminder {
+  id: number;
+  /** fällig (ISO, UTC) */
+  due: string;
+  task: string;
+  createdAt: string;
+  doneAt?: string;
+}
+
+/** "2026-12-24 18:00" oder "2026-12-24T18:00" in Berliner Zeit -> Zeitstempel */
+export function parseLocalTime(text: string, timeZone = "Europe/Berlin"): number {
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$/.exec(text.trim());
+  if (!m) throw new Error("Zeit bitte als JJJJ-MM-TT HH:MM (Ortszeit).");
+  const [y, mo, d, h, mi] = m.slice(1).map(Number);
+  const guess = Date.UTC(y, mo - 1, d, h, mi);
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })
+      .formatToParts(new Date(guess))
+      .map((p) => [p.type, p.value]),
+  );
+  const asLocal = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute);
+  return guess - (asLocal - guess);
 }
 
 export interface Reference {
@@ -113,8 +147,35 @@ export interface Sample {
   humidity?: number | null;
 }
 
+export interface DayStat {
+  min: number;
+  max: number;
+  /** Stunden mit voller Heizleistung (Ventil-% × Zeit) */
+  heatHours?: number;
+}
+
 export interface HistoryData {
   samples: Sample[];
+  /** Tageswerte: Datum (Berlin) -> Raum -> Werte; "Außen" = Außentemperatur der HCU-Wetterdaten */
+  daily?: Record<string, Record<string, DayStat>>;
+}
+
+export const OUTDOOR = "Außen";
+const DAILY_DAYS = 180;
+
+/** Außentemperatur aus den Wetterdaten der HCU */
+export function outdoorTemperature(state: SystemState): number | null {
+  const t = (state.home as any)?.weather?.temperature;
+  return typeof t === "number" ? Math.round(t * 10) / 10 : null;
+}
+
+export function absenceLabel(t: string | null | undefined): string {
+  if (!t || t === "NOT_ABSENT") return "keine (normaler Betrieb)";
+  if (t === "PERMANENT") return "Eco-Modus dauerhaft an (alle Räume auf Eco-Temperatur, Heizplan pausiert)";
+  if (t === "PERIOD") return "Eco-Modus bis zu einem Zeitpunkt (Heizplan pausiert)";
+  if (t === "VACATION") return "Urlaubsmodus (Heizplan pausiert)";
+  if (t === "PARTY") return "Party-Modus";
+  return t;
 }
 
 export class History {
@@ -136,7 +197,47 @@ export class History {
     if (!fresh.length) return;
     const cutoff = now - HISTORY_DAYS * 86_400_000;
     const samples = [...this.store.get().samples.filter((s) => s.t >= cutoff), ...fresh];
-    this.store.update({ samples });
+    // Tageswerte
+    const day = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" }).format(new Date(now));
+    const daily = { ...(this.store.get().daily ?? {}) };
+    const today = { ...(daily[day] ?? {}) };
+    const add = (room: string, v: number | null | undefined, heat?: number | null) => {
+      if (typeof v !== "number") return;
+      const cur = today[room];
+      today[room] = cur
+        ? { min: Math.min(cur.min, v), max: Math.max(cur.max, v), heatHours: cur.heatHours }
+        : { min: v, max: v, heatHours: room === OUTDOOR ? undefined : 0 };
+      if (typeof heat === "number" && room !== OUTDOOR) {
+        today[room].heatHours = Math.round(((today[room].heatHours ?? 0) + (heat / 100) * (SAMPLE_MINUTES / 60)) * 100) / 100;
+      }
+    };
+    for (const f of fresh) add(f.room, f.actual, f.valve);
+    add(OUTDOOR, outdoorTemperature(state));
+    daily[day] = today;
+    const keep = Object.keys(daily).sort().slice(-DAILY_DAYS);
+    this.store.update({ samples, daily: Object.fromEntries(keep.map((k) => [k, daily[k]])) });
+  }
+
+  /** Tageswerte der letzten Tage als Tabelle */
+  dailyTable(room: string | undefined, days: number): string {
+    const daily = this.store.get().daily ?? {};
+    const dates = Object.keys(daily).sort().slice(-days);
+    if (!dates.length) return "Noch keine Tageswerte.";
+    const rooms = room ? [roomKey(room), OUTDOOR] : [...new Set(dates.flatMap((d) => Object.keys(daily[d])))].sort();
+    const lines = ["Datum | Raum | Tiefst °C | Höchst °C | Heizstunden (volle Leistung)"];
+    for (const d of dates) {
+      for (const r of rooms) {
+        const k = Object.keys(daily[d]).find((x) => x.toLowerCase() === r.toLowerCase());
+        if (!k) continue;
+        const v = daily[d][k];
+        lines.push(`${d} | ${k} | ${v.min} | ${v.max} | ${v.heatHours ?? "–"}`);
+      }
+    }
+    return lines.join("\n");
+  }
+
+  get daily(): Record<string, Record<string, DayStat>> {
+    return this.store.get().daily ?? {};
   }
 
   get samples(): Sample[] {
@@ -181,6 +282,7 @@ So arbeitest du:
 - Was unter „Vor Ort geklärt“ steht, ist erledigt: nicht wieder als Problem melden oder prüfen lassen. Erwähne es höchstens, wenn sich etwas deutlich ändert.
 - Wiederhole nicht in jedem Durchlauf dieselben Hinweise. Wenn sich seit dem letzten Durchlauf nichts Neues ergeben hat, genügt ein kurzer Satz.
 - Regelgüte: Im Zustand steht pro Raum eine Auswertung der letzten 48 Stunden (wie gut das Thermostat sein Soll hält). Auffälligkeiten (zu warm, zu kalt, schwankt) nennst du in der Zusammenfassung mit einer konkreten Empfehlung. Was du über den Heizplan lösen kannst (Vorlauf, Grundtemperatur), machst du in kleinen Schritten. Was nur vor Ort geht (Stellantrieb, Verteiler, Wärmepumpe, Einstellungen in der Homematic-App), empfiehlst du nur.
+- Gedächtnis: Mit save_note hältst du fest, worauf du achten sollst; mit set_reminder meldest du dich zu einem Zeitpunkt von selbst mit einer Zusammenfassung. Mit get_daily siehst du Tageswerte über Wochen, inklusive Außentemperatur. Lösche Notizen, die erledigt sind.
 - Schließe mit einer Zusammenfassung in 1 bis 3 Sätzen auf Deutsch, für den Haushalt verständlich.`;
 
 const CHAT_PROMPT = `Du bist die Heizungs-Assistenz in der App eines Haushalts (Fußbodenheizung, träge).
@@ -190,6 +292,7 @@ Du kannst den Zustand lesen, den Verlauf ansehen, einen Raum vorübergehend wär
 Markdown (fett, kurze Listen) ist erlaubt, halte Antworten aber knapp.
 
 Bad und Dusche morgens: Dort zählt ein warmer Boden, nicht die Raumtemperatur. Erreicht die Luft das Soll nicht, obwohl lange genug geheizt wurde, ist das in Ordnung.
+Gedächtnis: Du kannst dir Dinge mit save_note merken (mit Datum) und mit set_reminder eine Erinnerung setzen; dann meldest du dich zu der Zeit von selbst mit einer Zusammenfassung, die in der App erscheint. Wenn du sagst, dass du auf etwas achtest oder dich meldest, lege dafür wirklich eine Notiz oder Erinnerung an. Mit get_daily siehst du Tiefst- und Höchstwerte pro Raum und Tag über Wochen und die Außentemperatur.
 Regelung: Im Zustand steht pro Raum, wie gut das Thermostat in den letzten 48 Stunden sein Soll gehalten hat. Fragt jemand, ob die Regelung passt, erkläre das anhand dieser Auswertung und des Verlaufs (get_history) in einfachen Worten und sag, was man tun kann. Bei weniger als einem Tag Messwerten sag ehrlich, dass die Aussage noch vorläufig ist.
 
 Reaktionen: Du kannst mit dem Werkzeug react ein Emoji auf die letzte Nachricht setzen, wie in einem Messenger. Sparsam und passend, z. B. 👍 bei Bestätigung oder Dank, 😄 bei einem Witz, 🔥 wenn es wärmer werden soll, 🥶 bei „mir ist kalt“. Nicht bei jeder Nachricht. Eine Textantwort schreibst du trotzdem immer.
@@ -248,7 +351,15 @@ export class AiManager {
     if (!state) return;
     this.deps.history.record(state, this.now());
     const d = this.data;
-    if (!d.enabled || !this.hasKey || this.running) return;
+    if (!this.hasKey || this.running) return;
+    const due = (d.reminders ?? []).find((r) => !r.doneAt && Date.parse(r.due) <= this.now());
+    if (due) {
+      // erst abhaken, damit ein Fehler nicht jede Minute erneut auslöst
+      this.deps.store.update({ reminders: (d.reminders ?? []).map((r) => (r.id === due.id ? { ...r, doneAt: new Date(this.now()).toISOString() } : r)) });
+      await this.run(`Erinnerung: ${due.task}`, due);
+      return;
+    }
+    if (!d.enabled) return;
     if (this.now() - d.lastRunAt < d.intervalMinutes * 60_000) return;
     await this.run("Zeitplan");
   }
@@ -266,24 +377,27 @@ export class AiManager {
   }
 
   /** Ein Durchlauf; parallele Aufrufe warten auf denselben Lauf. */
-  run(trigger: string): Promise<AiLogEntry> {
+  run(trigger: string, reminder?: Reminder): Promise<AiLogEntry> {
     if (!this.running) {
-      this.running = this.runOnce(trigger).finally(() => {
+      this.running = this.runOnce(trigger, reminder).finally(() => {
         this.running = null;
       });
     }
     return this.running;
   }
 
-  private async runOnce(trigger: string): Promise<AiLogEntry> {
+  private async runOnce(trigger: string, reminder?: Reminder): Promise<AiLogEntry> {
     const entry: AiLogEntry = { at: new Date(this.now()).toISOString(), trigger, summary: "", changes: [] };
-    this.deps.store.update({ lastRunAt: this.now() });
+    if (!reminder) this.deps.store.update({ lastRunAt: this.now() });
     try {
       const state = this.deps.getState();
       if (!state) throw new Error("Keine Verbindung zur HCU.");
       if (!this.hasKey) throw new Error("Kein Claude-API-Schlüssel hinterlegt (HCUweb > Plugin-Einstellungen).");
 
-      entry.summary = await this.loop(SYSTEM_PROMPT, [{ role: "user", content: this.briefing(state) }], this.tools(), entry);
+      const ask = reminder
+        ? `${this.briefing(state)}\n\n---\nDeine Erinnerung ist fällig (gesetzt am ${this.fmtTime(reminder.createdAt)}): ${reminder.task}\nSieh dir dafür Verlauf und Tageswerte an und schreibe dem Haushalt eine verständliche Zusammenfassung (ein paar Sätze oder eine kurze Liste). Ändere den Plan nur, wenn es nötig ist.`
+        : this.briefing(state);
+      entry.summary = await this.loop(SYSTEM_PROMPT, [{ role: "user", content: ask }], this.tools(), entry);
       if (!entry.summary) entry.summary = entry.changes.length ? "Plan angepasst." : "Keine Änderung.";
     } catch (e) {
       entry.error = e instanceof Error ? e.message : String(e);
@@ -365,6 +479,10 @@ export class AiManager {
     return { reply: reply || "Erledigt.", actions: entry.changes.map((c) => ({ summary: `${c.room}: ${c.what}` })), reaction: this.reaction };
   }
 
+  get daily() {
+    return this.deps.history.daily;
+  }
+
   /** Verlauf aller Räume (15-Minuten-Werte, 7 Tage) */
   get samples(): Sample[] {
     return this.deps.history.samples;
@@ -409,6 +527,10 @@ export class AiManager {
     ];
   }
 
+  private fmtTime(iso: string): string {
+    return new Intl.DateTimeFormat("de-DE", { timeZone: this.timeZone, dateStyle: "short", timeStyle: "short" }).format(new Date(iso));
+  }
+
   briefing(state: SystemState): string {
     const now = new Date(this.now());
     const time = new Intl.DateTimeFormat("de-DE", { timeZone: this.timeZone, dateStyle: "full", timeStyle: "short" }).format(now);
@@ -438,7 +560,13 @@ export class AiManager {
       .map((e) => `- ${e.at}: ${e.summary}${e.changes.length ? ` (Änderungen: ${e.changes.map((c) => `${c.room} ${c.what}`).join("; ")})` : ""}`);
     return [
       `Jetzt: ${time} (${this.timeZone}).`,
-      `Abwesenheit/Urlaub: ${climate.absenceType ?? "–"}.`,
+      `Abwesenheit: ${absenceLabel(climate.absenceType)}.`,
+      `Außentemperatur jetzt (Wetterdaten der HCU): ${outdoorTemperature(state) ?? "unbekannt"} °C.`,
+      "",
+      "Deine Notizen:",
+      ...((this.data.notes ?? []).length ? (this.data.notes ?? []).slice(-20).map((n) => `- [${n.id}] ${this.fmtTime(n.at)}: ${n.text}`) : ["- keine"]),
+      "Offene Erinnerungen:",
+      ...(((rs) => (rs.length ? rs : ["- keine"]))((this.data.reminders ?? []).filter((r) => !r.doneAt).map((r) => `- [${r.id}] ${this.fmtTime(r.due)}: ${r.task}`))),
       "",
       "Wünsche des Haushalts:",
       this.data.wishes || "(keine angegeben)",
@@ -468,6 +596,85 @@ export class AiManager {
     ].join("\n");
   }
 
+  private memoryTools(): BetaTool[] {
+    return [
+      {
+        name: "save_note",
+        description: "Speichert eine Notiz mit Datum, die du in allen späteren Durchläufen und Chats wieder siehst (z. B. Beobachtungen, Absprachen, worauf du achten sollst).",
+        input_schema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+      },
+      {
+        name: "delete_note",
+        description: "Löscht eine Notiz, die erledigt oder überholt ist.",
+        input_schema: { type: "object", properties: { id: { type: "number" } }, required: ["id"] },
+      },
+      {
+        name: "set_reminder",
+        description:
+          "Legt eine Erinnerung an. Zur angegebenen Zeit (Ortszeit) startest du von selbst einen Durchlauf mit dieser Aufgabe und schreibst dem Haushalt eine Zusammenfassung, die in der App erscheint.",
+        input_schema: {
+          type: "object",
+          properties: {
+            time: { type: "string", description: "JJJJ-MM-TT HH:MM, Ortszeit" },
+            task: { type: "string", description: "Was du dann prüfen und zusammenfassen sollst" },
+          },
+          required: ["time", "task"],
+        },
+      },
+      {
+        name: "cancel_reminder",
+        description: "Löscht eine offene Erinnerung.",
+        input_schema: { type: "object", properties: { id: { type: "number" } }, required: ["id"] },
+      },
+      {
+        name: "get_daily",
+        description:
+          "Tageswerte (Tiefst, Höchst, Heizstunden) pro Raum und Tag über bis zu 180 Tage, dazu die Außentemperatur (Raum „Außen“). Für Trends über mehr als 7 Tage.",
+        input_schema: {
+          type: "object",
+          properties: { room: { type: "string", description: "Raum, leer = alle" }, days: { type: "number", description: "Anzahl Tage, Standard 14" } },
+        },
+      },
+    ];
+  }
+
+  private memoryTool(name: string, a: any): string | null {
+    const nextId = (xs: Array<{ id: number }>) => xs.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+    if (name === "save_note") {
+      const text = String(a.text ?? "").trim().slice(0, 600);
+      if (!text) throw new Error("Notiz ist leer.");
+      const notes = this.data.notes ?? [];
+      const n = { id: nextId(notes), at: new Date(this.now()).toISOString(), text };
+      this.deps.store.update({ notes: [...notes, n].slice(-50) });
+      return `Notiz ${n.id} gespeichert.`;
+    }
+    if (name === "delete_note") {
+      this.deps.store.update({ notes: (this.data.notes ?? []).filter((n) => n.id !== Number(a.id)) });
+      return "Notiz gelöscht.";
+    }
+    if (name === "set_reminder") {
+      const due = parseLocalTime(String(a.time ?? ""), this.timeZone);
+      if (due <= this.now()) throw new Error("Zeitpunkt liegt in der Vergangenheit.");
+      if (due > this.now() + 60 * 86_400_000) throw new Error("Höchstens 60 Tage im Voraus.");
+      const task = String(a.task ?? "").trim().slice(0, 600);
+      if (!task) throw new Error("Aufgabe fehlt.");
+      const open = (this.data.reminders ?? []).filter((r) => !r.doneAt);
+      if (open.length >= 10) throw new Error("Schon 10 offene Erinnerungen.");
+      const all = this.data.reminders ?? [];
+      const r = { id: nextId(all), due: new Date(due).toISOString(), task, createdAt: new Date(this.now()).toISOString() };
+      this.deps.store.update({ reminders: [...all, r].slice(-50) });
+      return `Erinnerung ${r.id} für ${this.fmtTime(r.due)} gesetzt.`;
+    }
+    if (name === "cancel_reminder") {
+      this.deps.store.update({ reminders: (this.data.reminders ?? []).filter((r) => r.id !== Number(a.id)) });
+      return "Erinnerung gelöscht.";
+    }
+    if (name === "get_daily") {
+      return this.deps.history.dailyTable(a.room ? String(a.room) : undefined, Math.min(180, Math.max(1, Number(a.days) || 14)));
+    }
+    return null;
+  }
+
   private tools(): BetaTool[] {
     const period = {
       type: "object",
@@ -485,6 +692,7 @@ export class AiManager {
       required: ["days", "from", "to", "temperature"],
     };
     return [
+      ...this.memoryTools(),
       {
         name: "get_history",
         description: "Stündlicher Verlauf eines Raums (ist, soll, Ventil) der letzten Stunden, höchstens 168.",
@@ -538,6 +746,8 @@ export class AiManager {
 
   async execute(name: string, input: unknown, entry: AiLogEntry): Promise<string> {
     const a = (input ?? {}) as Record<string, any>;
+    const mem = this.memoryTool(name, a);
+    if (mem !== null) return mem;
     const reason = typeof a.reason === "string" ? a.reason.trim() : "";
     if (name === "get_history") {
       const hours = Math.min(168, Math.max(1, Number(a.hours) || 24));
