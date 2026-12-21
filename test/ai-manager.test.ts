@@ -197,7 +197,9 @@ describe("Gedächtnis", () => {
     h.record(st, new Date("2026-12-18T10:00:00Z").getTime());
     h.record({ ...st, groups: { g1: { ...(st.groups.g1), actualTemperature: 19.9 } } }, new Date("2026-12-18T11:00:00Z").getTime());
     expect(h.daily["2026-12-18"]["Bad"]).toMatchObject({ min: 19.9, max: 20.4 });
-    expect(h.daily["2026-12-18"]["Außen"]).toMatchObject({ min: 4.8, max: 4.8 });
-    expect(h.dailyTable("Bad", 7)).toMatch(/2026-12-18 \| Bad \| 19.9 \| 20.4/);
+    expect(h.daily["2026-12-18"]["Außen"]).toMatchObject({ min: 4.8, max: 4.8, avg: 4.8 });
+    expect(h.daily["2026-12-18"]["Bad"].avg).toBeCloseTo(20.15);
+    expect(h.outdoor).toHaveLength(2);
+    expect(h.dailyTable("Bad", 7)).toMatch(/2026-12-18 \| Bad \| 19.9 \| 20.2 \| 20.4/);
   });
 });

@@ -118,6 +118,13 @@ describe("App-API", () => {
     expect(r.body.stats).toHaveProperty("inBand");
   });
 
+  it("liefert Wetter", async () => {
+    const r = await get("/api/v1/weather");
+    expect(r.status).toBe(200);
+    expect(r.body).toHaveProperty("current");
+    expect(Array.isArray(r.body.history)).toBe(true);
+  });
+
   it("setzt Temperatur und geht zurück auf den Plan", async () => {
     const r = await send("POST", `/api/v1/rooms/${ROOM_ID}/target`, { temperature: 22.5 });
     expect(r.status).toBe(200);

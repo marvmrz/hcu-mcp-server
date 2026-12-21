@@ -244,11 +244,39 @@ export function createApi(deps: ApiDeps) {
       }
     }
 
+    if (method === "GET" && parts[0] === "weather") {
+      await ready();
+      const home: any = deps.hcu.state?.home ?? {};
+      const w = home.weather ?? {};
+      const [lat, lon] = [Number(home.location?.latitude), Number(home.location?.longitude)];
+      const r2 = (x: number) => Math.round(x * 100) / 100;
+      const n = (x: unknown, f = 10) => (typeof x === "number" ? Math.round(x * f) / f : null);
+      const city = String(home.location?.city ?? "").split(",").slice(1, 2).join("").trim() || null;
+      const from = Date.now() - 48 * 3_600_000;
+      return {
+        location: Number.isFinite(lat) && Number.isFinite(lon) ? { lat: r2(lat), lon: r2(lon), name: city } : null,
+        current: {
+          temp: n(w.temperature),
+          humidity: n(w.humidity, 1),
+          wind: n(w.windSpeed),
+          windDir: n(w.windDirection, 1),
+          condition: w.weatherCondition ?? null,
+          daytime: w.weatherDayTime ?? null,
+          minToday: n(w.minTemperature),
+          maxToday: n(w.maxTemperature),
+          at: new Date().toISOString(),
+        },
+        history: deps.ai.outdoor.filter((o) => o.t >= from).map((o) => ({ t: new Date(o.t).toISOString(), temp: o.temp })),
+      };
+    }
+
     if (method === "GET" && parts[0] === "daily") {
       const days = Math.min(180, Math.max(1, Number(query.get("days")) || 30));
       const daily = deps.ai.daily;
       const dates = Object.keys(daily).sort().slice(-days);
-      return { days: dates.map((date) => ({ date, rooms: daily[date] })) };
+      const clean = (r: Record<string, any>) =>
+        Object.fromEntries(Object.entries(r).map(([k, v]) => [k, { min: v.min, max: v.max, avg: v.avg !== undefined ? Math.round(v.avg * 10) / 10 : null, ...(v.heatHours !== undefined ? { heatHours: v.heatHours } : {}) }]));
+      return { days: dates.map((date) => ({ date, rooms: clean(daily[date]) })) };
     }
 
     if (method === "POST" && parts[0] === "chat") {

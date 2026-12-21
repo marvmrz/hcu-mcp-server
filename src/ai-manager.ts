@@ -152,12 +152,17 @@ export interface DayStat {
   max: number;
   /** Stunden mit voller Heizleistung (Ventil-% × Zeit) */
   heatHours?: number;
+  /** Tagesmittel und Anzahl Messwerte */
+  avg?: number;
+  n?: number;
 }
 
 export interface HistoryData {
   samples: Sample[];
   /** Tageswerte: Datum (Berlin) -> Raum -> Werte; "Außen" = Außentemperatur der HCU-Wetterdaten */
   daily?: Record<string, Record<string, DayStat>>;
+  /** Außentemperatur (15 Min, 7 Tage) */
+  outdoor?: Array<{ t: number; temp: number }>;
 }
 
 export const OUTDOOR = "Außen";
@@ -204,9 +209,11 @@ export class History {
     const add = (room: string, v: number | null | undefined, heat?: number | null) => {
       if (typeof v !== "number") return;
       const cur = today[room];
+      const n = (cur?.n ?? 0) + 1;
+      const avg = Math.round((((cur?.avg ?? v) * (n - 1) + v) / n) * 100) / 100;
       today[room] = cur
-        ? { min: Math.min(cur.min, v), max: Math.max(cur.max, v), heatHours: cur.heatHours }
-        : { min: v, max: v, heatHours: room === OUTDOOR ? undefined : 0 };
+        ? { min: Math.min(cur.min, v), max: Math.max(cur.max, v), heatHours: cur.heatHours, avg, n }
+        : { min: v, max: v, heatHours: room === OUTDOOR ? undefined : 0, avg: v, n: 1 };
       if (typeof heat === "number" && room !== OUTDOOR) {
         today[room].heatHours = Math.round(((today[room].heatHours ?? 0) + (heat / 100) * (SAMPLE_MINUTES / 60)) * 100) / 100;
       }
@@ -215,7 +222,9 @@ export class History {
     add(OUTDOOR, outdoorTemperature(state));
     daily[day] = today;
     const keep = Object.keys(daily).sort().slice(-DAILY_DAYS);
-    this.store.update({ samples, daily: Object.fromEntries(keep.map((k) => [k, daily[k]])) });
+    const out = outdoorTemperature(state);
+    const outdoor = [...(this.store.get().outdoor ?? []).filter((o) => o.t >= cutoff), ...(out === null ? [] : [{ t: now, temp: out }])];
+    this.store.update({ samples, outdoor, daily: Object.fromEntries(keep.map((k) => [k, daily[k]])) });
   }
 
   /** Tageswerte der letzten Tage als Tabelle */
@@ -224,13 +233,13 @@ export class History {
     const dates = Object.keys(daily).sort().slice(-days);
     if (!dates.length) return "Noch keine Tageswerte.";
     const rooms = room ? [roomKey(room), OUTDOOR] : [...new Set(dates.flatMap((d) => Object.keys(daily[d])))].sort();
-    const lines = ["Datum | Raum | Tiefst °C | Höchst °C | Heizstunden (volle Leistung)"];
+    const lines = ["Datum | Raum | Tiefst °C | Mittel °C | Höchst °C | Heizstunden (volle Leistung)"];
     for (const d of dates) {
       for (const r of rooms) {
         const k = Object.keys(daily[d]).find((x) => x.toLowerCase() === r.toLowerCase());
         if (!k) continue;
         const v = daily[d][k];
-        lines.push(`${d} | ${k} | ${v.min} | ${v.max} | ${v.heatHours ?? "–"}`);
+        lines.push(`${d} | ${k} | ${v.min} | ${v.avg !== undefined ? Math.round(v.avg * 10) / 10 : "–"} | ${v.max} | ${v.heatHours ?? "–"}`);
       }
     }
     return lines.join("\n");
@@ -238,6 +247,10 @@ export class History {
 
   get daily(): Record<string, Record<string, DayStat>> {
     return this.store.get().daily ?? {};
+  }
+
+  get outdoor(): Array<{ t: number; temp: number }> {
+    return this.store.get().outdoor ?? [];
   }
 
   get samples(): Sample[] {
@@ -481,6 +494,10 @@ export class AiManager {
 
   get daily() {
     return this.deps.history.daily;
+  }
+
+  get outdoor() {
+    return this.deps.history.outdoor;
   }
 
   /** Verlauf aller Räume (15-Minuten-Werte, 7 Tage) */
