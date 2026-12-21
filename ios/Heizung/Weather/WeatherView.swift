@@ -14,6 +14,7 @@ struct WeatherView: View {
     @State private var place: String?
     @State private var nowcast: [NowcastPoint] = []
     @State private var daily: DailyOverview?
+    @State private var past: [BSWeather] = []
     @State private var problem: String?
     @State private var loading = false
 
@@ -45,7 +46,7 @@ struct WeatherView: View {
                     if !hours.isEmpty || !(home?.history ?? []).isEmpty { tempChartSection }
                     if !hours.isEmpty { daysSection }
                     if location != nil { radarSection }
-                    if let d = daily, d.days.contains(where: { $0.outdoor != nil }) { heatingSection(d) }
+                    if !dayRows.isEmpty { heatingSection(dayRows) }
                     if let problem {
                         Text(problem).font(.footnote).foregroundStyle(Theme.secondary)
                     }
@@ -476,15 +477,41 @@ struct WeatherView: View {
 
     // MARK: Bezug zur Heizung
 
-    private func heatingSection(_ d: DailyOverview) -> some View {
-        let days = d.days.suffix(14).filter { $0.day != nil }
+    private struct DayRow: Identifiable {
+        var date: Date
+        var lo: Double?
+        var hi: Double?
+        var heat: Double?
+        var id: Date { date }
+    }
+
+    /// Letzte 14 Tage: Außentemperatur von der HCU, sonst vom DWD; Heizstunden vom Server.
+    private var dayRows: [DayRow] {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Europe/Berlin") ?? .current
+        let dwd = Dictionary(uniqueKeysWithValues: ForecastDay.from(past + hours).map { (cal.startOfDay(for: $0.date), $0) })
+        let server = Dictionary((daily?.days ?? []).compactMap { d in d.day.map { (cal.startOfDay(for: $0), d) } }, uniquingKeysWith: { a, _ in a })
+        let today = cal.startOfDay(for: .now)
+        return (0..<14).reversed().compactMap { i -> DayRow? in
+            guard let day = cal.date(byAdding: .day, value: -i, to: today) else { return nil }
+            let s = server[day]
+            let lo = s?.outdoor?.min ?? dwd[day]?.min
+            let hi = s?.outdoor?.max ?? dwd[day]?.max
+            let heat = s.map(\.heatHours)
+            if lo == nil && heat == nil { return nil }
+            return DayRow(date: day, lo: lo, hi: hi, heat: heat)
+        }
+    }
+
+    private func heatingSection(_ days: [DayRow]) -> some View {
+        let heatDays = days.filter { ($0.heat ?? 0) > 0 }
         return VStack(alignment: .leading, spacing: 8) {
             SectionTitle(title: "Wetter und Heizung", trailing: "14 Tage")
             VStack(alignment: .leading, spacing: 10) {
-                Text("Außentemperatur pro Tag").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondary)
+                Text("Außentemperatur pro Tag (Tief bis Hoch)").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondary)
                 Chart(days) { day in
-                    if let lo = day.outdoor?.min, let hi = day.outdoor?.max {
-                        BarMark(x: .value("Tag", day.day!, unit: .day), yStart: .value("min", lo), yEnd: .value("max", hi), width: .ratio(0.5))
+                    if let lo = day.lo, let hi = day.hi {
+                        BarMark(x: .value("Tag", day.date, unit: .day), yStart: .value("min", lo), yEnd: .value("max", hi), width: .ratio(0.55))
                             .foregroundStyle(Theme.cool)
                             .clipShape(RoundedRectangle(cornerRadius: 3))
                     }
@@ -495,23 +522,32 @@ struct WeatherView: View {
                         AxisValueLabel { if let x = v.as(Double.self) { Text("\(Int(x))°") } }
                     }
                 }
+                .chartXScale(domain: (days.first?.date ?? .now)...(Calendar.current.date(byAdding: .day, value: 1, to: days.last?.date ?? .now) ?? .now))
                 .chartXAxis { dayAxis }
                 .frame(height: 110)
 
-                Text("Heizstunden aller Räume pro Tag").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondary)
-                Chart(days) { day in
-                    BarMark(x: .value("Tag", day.day!, unit: .day), y: .value("Stunden", day.heatHours), width: .ratio(0.5))
-                        .foregroundStyle(Theme.accent)
-                        .clipShape(RoundedRectangle(cornerRadius: 3))
-                }
-                .chartYAxis {
-                    AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { v in
-                        AxisGridLine().foregroundStyle(Theme.line)
-                        AxisValueLabel { if let x = v.as(Double.self) { Text("\(Int(x)) h") } }
+                if heatDays.count >= 2 {
+                    Text("Heizstunden aller Räume pro Tag").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondary)
+                    Chart(days) { day in
+                        if let h = day.heat {
+                            BarMark(x: .value("Tag", day.date, unit: .day), y: .value("Stunden", h), width: .ratio(0.55))
+                                .foregroundStyle(Theme.accent)
+                                .clipShape(RoundedRectangle(cornerRadius: 3))
+                        }
                     }
+                    .chartXScale(domain: (days.first?.date ?? .now)...(Calendar.current.date(byAdding: .day, value: 1, to: days.last?.date ?? .now) ?? .now))
+                    .chartYAxis {
+                        AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { v in
+                            AxisGridLine().foregroundStyle(Theme.line)
+                            AxisValueLabel { if let x = v.as(Double.self) { Text("\(Int(x)) h") } }
+                        }
+                    }
+                    .chartXAxis { dayAxis }
+                    .frame(height: 110)
+                } else {
+                    Label("Die Heizstunden erscheinen hier, sobald ein paar Tage aufgezeichnet sind.", systemImage: "clock")
+                        .font(.footnote).foregroundStyle(Theme.secondary)
                 }
-                .chartXAxis { dayAxis }
-                .frame(height: 110)
             }
             .card()
         }
@@ -542,6 +578,7 @@ struct WeatherView: View {
         async let c = try? BrightSky.shared.current(lat: loc.latitude, lon: loc.longitude)
         async let a = try? BrightSky.shared.alerts(lat: loc.latitude, lon: loc.longitude)
         async let n = try? BrightSky.shared.nowcast(lat: loc.latitude, lon: loc.longitude)
+        async let p = try? BrightSky.shared.past(lat: loc.latitude, lon: loc.longitude, days: 14)
         let fc = await f
         hours = fc ?? hours
         nowObs = await c
@@ -550,6 +587,7 @@ struct WeatherView: View {
             place = r.location?.name_short ?? r.location?.name
         }
         nowcast = await n ?? []
+        past = await p ?? past
         if fc == nil { problem = "Der DWD ist gerade nicht erreichbar. Zieh nach unten, um es erneut zu versuchen." }
     }
 }

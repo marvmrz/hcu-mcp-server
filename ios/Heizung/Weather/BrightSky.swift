@@ -50,6 +50,21 @@ actor BrightSky {
         return r.weather
     }
 
+    /// Gemessene Stundenwerte der letzten Tage (bis heute 0 Uhr).
+    func past(lat: Double, lon: Double, days: Int) async throws -> [BSWeather] {
+        struct R: Decodable { var weather: [BSWeather] }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Europe/Berlin") ?? .current
+        let end = cal.startOfDay(for: .now)
+        let start = cal.date(byAdding: .day, value: -days, to: end) ?? end
+        let f = ISO8601DateFormatter()
+        var q = coords(lat, lon)
+        q["date"] = f.string(from: start)
+        q["last_date"] = f.string(from: end)
+        let r: R = try await get("weather", q)
+        return r.weather.filter { $0.timestamp < end }
+    }
+
     func current(lat: Double, lon: Double) async throws -> BSWeather {
         struct R: Decodable { var weather: BSWeather }
         let r: R = try await get("current_weather", coords(lat, lon))
