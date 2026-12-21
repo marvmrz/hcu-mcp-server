@@ -93,7 +93,7 @@ final class ImageOverlayRenderer: MKOverlayRenderer {
     override func draw(_ mapRect: MKMapRect, zoomScale: MKZoomScale, in context: CGContext) {
         guard let o = overlay as? ImageOverlay else { return }
         let rect = self.rect(for: o.boundingMapRect)
-        context.interpolationQuality = .none   // 1-km-Felder scharf lassen, nicht verschmieren
+        context.interpolationQuality = .high   // weich vergrößern
         UIGraphicsPushContext(context)
         o.image.draw(in: rect)
         UIGraphicsPopContext()
@@ -102,8 +102,8 @@ final class ImageOverlayRenderer: MKOverlayRenderer {
 
 struct RadarMap: UIViewRepresentable {
     var center: CLLocationCoordinate2D
-    var area: RadarArea
-    var images: [DWDLayer: UIImage]
+    /// Bild und Fläche je Ebene
+    var images: [DWDLayer: (UIImage, MKMapRect)]
 
     func makeUIView(context: Context) -> MKMapView {
         let map = MKMapView()
@@ -123,12 +123,12 @@ struct RadarMap: UIViewRepresentable {
 
     func updateUIView(_ map: MKMapView, context: Context) {
         let current = map.overlays.compactMap { $0 as? ImageOverlay }
-        let same = current.count == images.count && current.allSatisfy { images[$0.layer] === $0.image }
+        let same = current.count == images.count && current.allSatisfy { images[$0.layer]?.0 === $0.image }
         if same { return }
         map.removeOverlays(current)
         for layer in DWDLayer.allCases.reversed() {   // Warnungen unten, Radar oben
-            if let img = images[layer] {
-                map.addOverlay(ImageOverlay(image: img, layer: layer, rect: area.mapRect), level: .aboveRoads)
+            if let (img, rect) = images[layer] {
+                map.addOverlay(ImageOverlay(image: img, layer: layer, rect: rect), level: .aboveRoads)
             }
         }
     }

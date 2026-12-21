@@ -1,5 +1,6 @@
 import Charts
 import CoreLocation
+import MapKit
 import SwiftUI
 
 /// Wetter an der Wohnung: HCU-Messung, DWD-Vorhersage, Warnungen, Regenradar und der Bezug zur Heizung.
@@ -17,12 +18,14 @@ struct WeatherView: View {
     @State private var loading = false
 
     @State private var layers: Set<DWDLayer> = [.radar]
-    @State private var radarTime = RadarClock.latest()
-    @State private var radarOffset: Double = 0   // Minuten relativ zu "jetzt", −60 … +120
     @State private var expandedAlert: String?
-    @State private var mapImages: [DWDLayer: UIImage] = [:]
+    @State private var warnImage: UIImage?
     @State private var mapLoading = false
     @State private var mapError: String?
+    @State private var radar: RadarFrames?
+    @State private var renderer: RadarRenderer?
+    @State private var frame = 0
+    @State private var playing = false
 
     private var location: CLLocationCoordinate2D? {
         if let l = home?.location { return .init(latitude: l.lat, longitude: l.lon) }
@@ -54,7 +57,7 @@ struct WeatherView: View {
                 .padding(16)
             }
             .screen("Wetter")
-            .refreshable { await load() }
+            .refreshable { loadToken += 1; await load() }
             .task { await load() }
         }
     }
@@ -330,7 +333,7 @@ struct WeatherView: View {
             SectionTitle(title: "Wetterkarte", trailing: layers.contains(.radar) ? radarLabel : nil)
             VStack(spacing: 10) {
                 if let loc = location {
-                    RadarMap(center: loc, area: RadarArea(center: loc), images: mapImages)
+                    RadarMap(center: loc, images: mapImages(loc))
                         .frame(height: 320)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(alignment: .topTrailing) {
@@ -344,7 +347,8 @@ struct WeatherView: View {
                                 .padding(8)
                             }
                         }
-                        .task(id: mapKey) { await loadMap(loc) }
+                        .task(id: layers.contains(.warnings)) { await loadWarnings(loc) }
+                        .task(id: loadToken) { await loadRadar(loc) }
                 }
                 HStack(spacing: 8) {
                     ForEach(DWDLayer.allCases) { l in
@@ -363,54 +367,88 @@ struct WeatherView: View {
                 if let mapError {
                     Text(mapError).font(.caption2).foregroundStyle(Theme.accent)
                 }
-                if layers.contains(.radar) {
-                    HStack(spacing: 10) {
-                        Text("−1 h").font(.caption2).foregroundStyle(Theme.secondary)
-                        Slider(value: $radarOffset, in: -60...120, step: 5)
+                if layers.contains(.radar), let r = radar, r.times.count > 1 {
+                    HStack(spacing: 12) {
+                        Button {
+                            playing.toggle()
+                        } label: {
+                            Image(systemName: playing ? "pause.fill" : "play.fill")
+                                .font(.callout).frame(width: 34, height: 34)
+                                .background(Theme.coolSoft, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Theme.cool)
+                        .accessibilityLabel(playing ? "Anhalten" : "Abspielen")
+                        Slider(value: Binding(get: { Double(frame) }, set: { frame = Int($0.rounded()); playing = false }),
+                               in: 0...Double(r.times.count - 1), step: 1)
                             .tint(Theme.cool)
                             .accessibilityLabel("Zeitpunkt des Radarbilds")
                             .accessibilityValue(radarLabel)
-                        Text("+2 h").font(.caption2).foregroundStyle(Theme.secondary)
-                        Button("Jetzt") { radarTime = RadarClock.latest(); radarOffset = 0 }
+                        Button("Jetzt") { playing = false; frame = r.nowIndex }
                             .font(.footnote.weight(.semibold))
                     }
+                    .task(id: playing) { await play() }
                 }
             }
             .card()
         }
     }
 
-    private var mapKey: String {
-        "\(layers.map(\.rawValue).sorted())|\(Int(radarShownTime.timeIntervalSince1970))"
+    @State private var loadToken = 0
+
+    private func mapImages(_ loc: CLLocationCoordinate2D) -> [DWDLayer: (UIImage, MKMapRect)] {
+        var out: [DWDLayer: (UIImage, MKMapRect)] = [:]
+        if layers.contains(.radar), let rr = renderer, let img = rr.image(frame) { out[.radar] = (img, rr.area.mapRect) }
+        if layers.contains(.warnings), let w = warnImage { out[.warnings] = (w, RadarArea(center: loc).mapRect) }
+        return out
     }
 
-    /// Lädt die gewählten Ebenen für den gewählten Zeitpunkt. Kurz warten, damit beim Schieben
-    /// des Reglers nicht jeder Zwischenschritt angefragt wird.
-    private func loadMap(_ loc: CLLocationCoordinate2D) async {
-        try? await Task.sleep(for: .milliseconds(400))
-        if Task.isCancelled { return }
+    /// Alle Radar-Zeitschritte auf einmal von Bright Sky (DWD-Daten), Bilder rechnet die App selbst.
+    private func loadRadar(_ loc: CLLocationCoordinate2D) async {
         mapLoading = true
-        mapError = nil
-        defer { if !Task.isCancelled { mapLoading = false } }
-        let area = RadarArea(center: loc)
-        let time = radarShownTime
-        var next: [DWDLayer: UIImage] = [:]
-        for layer in DWDLayer.allCases where layers.contains(layer) {
-            do {
-                next[layer] = try await DWDImages.shared.image(layer, area: area, time: time)
-            } catch {
-                if Task.isCancelled { return }
-                mapError = "\(layer.title): Der DWD antwortet gerade sehr langsam. Später noch einmal versuchen."
-            }
+        defer { mapLoading = false }
+        do {
+            let r = try await RadarFrames.load(lat: loc.latitude, lon: loc.longitude)
+            let rr = await Task.detached(priority: .userInitiated) {
+                let rr = RadarRenderer(radar: r, area: RadarArea(center: loc, halfMeters: 300_000))
+                _ = rr.image(r.nowIndex)
+                return rr
+            }.value
+            radar = r
+            renderer = rr
+            frame = r.nowIndex
+            mapError = nil
+            // übrige Bilder im Hintergrund vorbereiten, damit das Abspielen flüssig ist
+            Task.detached(priority: .utility) { for i in r.times.indices { _ = rr.image(i) } }
+        } catch {
+            mapError = "Regenradar: \(error.localizedDescription)"
         }
-        if Task.isCancelled { return }
-        mapImages = next
     }
 
-    private var radarShownTime: Date { radarTime.addingTimeInterval(radarOffset * 60) }
+    /// Warnkarte (DWD-Kartendienst, ein Bild, kann etwas dauern).
+    private func loadWarnings(_ loc: CLLocationCoordinate2D) async {
+        guard layers.contains(.warnings) else { return }
+        mapLoading = true
+        defer { mapLoading = false }
+        do {
+            warnImage = try await DWDImages.shared.image(.warnings, area: RadarArea(center: loc), time: .now)
+        } catch {
+            mapError = "Warnungen: Der DWD-Kartendienst antwortet gerade sehr langsam."
+        }
+    }
+
+    private func play() async {
+        guard playing, let r = radar else { return }
+        while !Task.isCancelled && playing {
+            frame = frame + 1 >= r.times.count ? 0 : frame + 1
+            try? await Task.sleep(for: .milliseconds(frame == r.nowIndex ? 900 : 350))
+        }
+    }
+
     private var radarLabel: String {
-        let t = Format.time(radarShownTime)
-        return radarOffset > 0 ? "Vorhersage \(t)" : "Radar \(t)"
+        guard let r = radar, r.times.indices.contains(frame) else { return "" }
+        let t = r.times[frame]
+        return t > .now ? "Vorhersage \(Format.time(t))" : "Radar \(Format.time(t))"
     }
 
     // MARK: Bezug zur Heizung
@@ -467,7 +505,6 @@ struct WeatherView: View {
     private func load() async {
         loading = true
         defer { loading = false }
-        radarTime = RadarClock.latest()
         problem = nil
         let service = model.service
         async let h = try? service.weather()
