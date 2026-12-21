@@ -68,4 +68,10 @@ describe("Regelgüte", () => {
     expect(r.floorWarm).toHaveLength(1);
     expect(r.findings.join(" ")).toMatch(/Boden war warm/);
   });
+
+  it("bekannte Wärme von außen ist kein Fehler", () => {
+    const r = analyzeRegulation(series(96, () => ({ actual: 21.6, setPoint: 16, valve: 0 })), "Schlafzimmer", 48, now, ["Schlafzimmer"]);
+    expect(r.rating).toBe("gut");
+    expect(r.findings[0]).toMatch(/Bekannt/);
+  });
 });

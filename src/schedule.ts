@@ -227,6 +227,15 @@ export class Scheduler {
     const climate = homeClimate(state);
     const homeAway = climate.absenceType && climate.absenceType !== "NOT_ABSENT";
     const rooms = heatingRooms(state).filter((r) => !r.standalone);
+    // Springen mehrere Räume gleichzeitig vom Plan auf denselben Wert, war das die HCU (Profil, Tageswechsel), keine Hand.
+    const jumps = new Map<number, number>();
+    for (const r of rooms) {
+      const prevApplied = this.applied.get(r.id);
+      if (prevApplied !== undefined && r.setPointTemperature !== null && r.setPointTemperature !== prevApplied && !this.overrideSince.has(r.id)) {
+        jumps.set(r.setPointTemperature, (jumps.get(r.setPointTemperature) ?? 0) + 1);
+      }
+    }
+    const profileJump = (r: HeatingRoom) => (jumps.get(r.setPointTemperature ?? NaN) ?? 0) >= 3 && !this.overrideSince.has(r.id);
 
     for (const [key, rs] of Object.entries(data.rooms)) {
       const room = rooms.find((r) => roomKey(r.name).toLowerCase() === key.toLowerCase());
@@ -255,7 +264,7 @@ export class Scheduler {
         result.push({ room: key, status: "nach Plan", target });
         continue;
       }
-      if (prev === target && !inGrace) {
+      if (prev === target && !inGrace && !profileJump(room)) {
         // Plan unverändert, aber jemand hat die Temperatur geändert: eine Weile respektieren.
         const since = this.overrideSince.get(room.id) ?? now;
         this.overrideSince.set(room.id, since);

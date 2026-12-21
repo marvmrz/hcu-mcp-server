@@ -138,6 +138,25 @@ describe("Scheduler", () => {
     expect(calls).toEqual([["g1", 21], ["g1", 21]]);
   });
 
+  it("wertet gleichzeitigen Sprung mehrerer Räume (HCU-Profil) nicht als Handänderung", async () => {
+    const multi = (sp: number) => {
+      const st = makeState({ setPoint: sp }) as any;
+      for (const [id, label] of [["g2", "Bad "], ["g3", "Büro "]]) st.groups[id] = { ...st.groups.g1, id, label };
+      return st as SystemState;
+    };
+    let state = multi(21);
+    let t = new Date("2026-12-21T16:00:00Z").getTime();
+    const { s, calls } = setup(() => state, () => new Date(t));
+    for (const r of ["Wohnzimmer", "Bad", "Büro"]) s.setRoom(r, living);
+    s.setEnabled(true);
+    t += 15 * 60_000;
+    await s.tick();
+    state = multi(20);
+    const st = await s.tick();
+    expect(st.every((x) => /gesetzt/.test(x.status))).toBe(true);
+    expect(calls.filter(([, v]) => v === 21).length).toBe(3);
+  });
+
   it("wertet Profilsprung nach Rückkehr in Automatik nicht als Handänderung", async () => {
     let t = new Date("2026-12-21T16:00:00Z").getTime();
     let state = makeState({ mode: "MANUAL", setPoint: 21 });

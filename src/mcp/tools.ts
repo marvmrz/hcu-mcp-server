@@ -455,7 +455,7 @@ export function registerTools(server: McpServer, hcu: HcuClient, opts: ToolOptio
       async ({ hours }: { hours: number }) => {
         const rooms = [...new Set(ai.samples.map((s) => s.room))];
         if (!rooms.length) return text("Noch keine Messwerte aufgezeichnet.");
-        return text(describeRegulation(rooms.map((r) => analyzeRegulation(ai.samples, r, hours))));
+        return text(describeRegulation(rooms.map((r) => analyzeRegulation(ai.samples, r, hours, Date.now(), ai.data.knownWarmRooms))));
       },
     );
 
@@ -485,10 +485,20 @@ export function registerTools(server: McpServer, hcu: HcuClient, opts: ToolOptio
           intervalMinutes: z.number().int().optional(),
           minTemperature: z.number().optional(),
           maxTemperature: z.number().optional(),
+          knownWarmRooms: z.array(z.string()).optional().describe("Räume, die bekanntermaßen ohne eigenes Heizen warm werden (vor Ort geprüft); ersetzt die Liste"),
+          knownFacts: z.string().max(1000).optional().describe("Weitere vor Ort geklärte Fakten, die die KI nicht erneut als Problem melden soll"),
         },
         annotations: WRITE,
       },
-      async (args: { enabled?: boolean; wishes?: string; intervalMinutes?: number; minTemperature?: number; maxTemperature?: number }) => {
+      async (args: {
+        enabled?: boolean;
+        wishes?: string;
+        intervalMinutes?: number;
+        minTemperature?: number;
+        maxTemperature?: number;
+        knownWarmRooms?: string[];
+        knownFacts?: string;
+      }) => {
         try {
           const patch = Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined));
           return text(describeAiLog(ai.update(patch), 3));

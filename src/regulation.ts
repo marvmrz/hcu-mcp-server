@@ -43,7 +43,8 @@ const FLOOR_COMFORT = /bad|dusche/i;
 /** So viele Stunden volle Heizleistung im Fenster (inkl. Vorlauf) gelten als "Boden warm" */
 const FLOOR_HOURS = 1.5;
 
-export function analyzeRegulation(samples: Sample[], room: string, hours = 48, now = Date.now()): RegulationReport {
+export function analyzeRegulation(samples: Sample[], room: string, hours = 48, now = Date.now(), knownWarmRooms: string[] = []): RegulationReport {
+  const knownWarm = knownWarmRooms.some((k) => roomKey(k).toLowerCase() === roomKey(room).toLowerCase());
   const key = roomKey(room).toLowerCase();
   const from = now - hours * 3_600_000;
   const ss = samples.filter((s) => s.t >= from && s.room.toLowerCase() === key && s.actual !== null && s.setPoint !== null).sort((a, b) => a.t - b.t);
@@ -136,7 +137,9 @@ export function analyzeRegulation(samples: Sample[], room: string, hours = 48, n
   for (const k of ["hoursTooWarm", "hoursTooWarmValveClosed", "hoursTooCold", "hoursTooColdValveOpen"] as const) r[k] = round1(r[k]);
 
   const share = (h: number) => h / r.hours;
-  if (share(r.hoursTooWarmValveClosed) >= 0.25) {
+  if (share(r.hoursTooWarmValveClosed) >= 0.25 && knownWarm) {
+    r.findings.push(`Wärmer als eingestellt, ohne selbst zu heizen. Bekannt: Die Wärme kommt von außen, die Stellantriebe schließen.`);
+  } else if (share(r.hoursTooWarmValveClosed) >= 0.25) {
     r.findings.push(
       `${r.hoursTooWarmValveClosed} Std. über 1 °C zu warm, obwohl das Thermostat nicht geheizt hat. Die Wärme kommt also nicht über diesen Heizkreis: z. B. Stellantrieb schließt nicht richtig, Zuleitungen anderer Räume laufen durch den Boden, Nachbarräume oder Sonne.`,
     );
@@ -166,12 +169,13 @@ export function analyzeRegulation(samples: Sample[], room: string, hours = 48, n
   const perDay = (r.switches / r.hours) * 24;
   if (perDay > 24) r.findings.push(`Heizt sehr oft an und aus (${Math.round(perDay)}× pro Tag). Für Fußbodenheizung ungewöhnlich, Regelungsart in der Homematic-App prüfen.`);
 
-  if (share(r.hoursTooWarm) >= 0.25) r.rating = "zu_warm";
+  const warmIsKnown = knownWarm && r.hoursTooWarm - r.hoursTooWarmValveClosed < 0.25 * r.hours;
+  if (share(r.hoursTooWarm) >= 0.25 && !warmIsKnown) r.rating = "zu_warm";
   else if (share(r.hoursTooCold) >= 0.25) r.rating = "zu_kalt";
-  else if ((r.maxOvershoot ?? 0) >= 1.5 || perDay > 24 || (r.withinPct ?? 100) < 50) r.rating = "schwankt";
+  else if ((r.maxOvershoot ?? 0) >= 1.5 || perDay > 24 || (!warmIsKnown && (r.withinPct ?? 100) < 50)) r.rating = "schwankt";
   else if (r.missedTargets.length) r.rating = "ziel_verfehlt";
   else r.rating = "gut";
-  if (r.rating === "gut") r.findings.push(`Regelt gut: ${r.withinPct} % der Zeit höchstens 0,5 °C neben dem Soll.`);
+  if (r.rating === "gut" && !(warmIsKnown && share(r.hoursTooWarm) >= 0.25)) r.findings.push(`Regelt gut: ${r.withinPct} % der Zeit höchstens 0,5 °C neben dem Soll.`);
   else if (!r.findings.length) r.findings.push(`Nur ${r.withinPct} % der Zeit nah am Soll (±0,5 °C).`);
   return r;
 }

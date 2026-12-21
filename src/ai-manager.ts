@@ -53,6 +53,10 @@ export interface AiData {
   lastRunAt: number;
   /** Vergleichsmessungen mit einem separaten Thermometer, um einen Offset zu erkennen */
   references?: Reference[];
+  /** Vor Ort geklärt: Räume, die ohne eigenes Heizen warm werden (Wärme von außen); kein Fehler. */
+  knownWarmRooms?: string[];
+  /** Weitere geklärte Fakten vor Ort (Freitext) */
+  knownFacts?: string;
 }
 
 export interface Reference {
@@ -174,6 +178,8 @@ So arbeitest du:
 - Jede Änderung braucht eine kurze, konkrete Begründung mit Messwerten.
 - Temperatur-Offset (Thermostat misst systematisch falsch): Ohne Vergleichsmessung lässt sich das nicht sicher erkennen. Gibt es Vergleichsmessungen mit einer Empfehlung, nenne sie in der Zusammenfassung. Den Offset kannst du nicht selbst setzen, er wird in der Homematic-IP-App in den Einstellungen des Thermostats eingetragen.
 - Bad und Dusche morgens: Entscheidend ist ein warmer Boden, nicht dass die Raumluft das Soll erreicht. Der Boden ist warm, wenn vor und im Zeitfenster lange genug (rund 1,5 Stunden volle Leistung) geheizt wurde. Fehlt das, verlängere den Vorlauf; erhöhe dort nicht das Soll, nur weil die Raumtemperatur es nicht erreicht.
+- Was unter „Vor Ort geklärt“ steht, ist erledigt: nicht wieder als Problem melden oder prüfen lassen. Erwähne es höchstens, wenn sich etwas deutlich ändert.
+- Wiederhole nicht in jedem Durchlauf dieselben Hinweise. Wenn sich seit dem letzten Durchlauf nichts Neues ergeben hat, genügt ein kurzer Satz.
 - Regelgüte: Im Zustand steht pro Raum eine Auswertung der letzten 48 Stunden (wie gut das Thermostat sein Soll hält). Auffälligkeiten (zu warm, zu kalt, schwankt) nennst du in der Zusammenfassung mit einer konkreten Empfehlung. Was du über den Heizplan lösen kannst (Vorlauf, Grundtemperatur), machst du in kleinen Schritten. Was nur vor Ort geht (Stellantrieb, Verteiler, Wärmepumpe, Einstellungen in der Homematic-App), empfiehlst du nur.
 - Schließe mit einer Zusammenfassung in 1 bis 3 Sätzen auf Deutsch, für den Haushalt verständlich.`;
 
@@ -247,7 +253,9 @@ export class AiManager {
     await this.run("Zeitplan");
   }
 
-  update(patch: Partial<Pick<AiData, "enabled" | "intervalMinutes" | "wishes" | "minTemperature" | "maxTemperature">>): AiData {
+  update(
+    patch: Partial<Pick<AiData, "enabled" | "intervalMinutes" | "wishes" | "minTemperature" | "maxTemperature" | "knownWarmRooms" | "knownFacts">>,
+  ): AiData {
     if (patch.intervalMinutes !== undefined && (patch.intervalMinutes < 30 || patch.intervalMinutes > 1440)) {
       throw new Error("Abstand muss zwischen 30 und 1440 Minuten liegen.");
     }
@@ -435,6 +443,12 @@ export class AiManager {
       "Wünsche des Haushalts:",
       this.data.wishes || "(keine angegeben)",
       "",
+      "Vor Ort geklärt (nicht erneut als Fehler melden oder prüfen lassen):",
+      ...(this.data.knownWarmRooms?.length
+        ? [`- Wärme von außen, Stellantriebe schließen (geprüft): ${this.data.knownWarmRooms.join(", ")}. Dass diese Räume über dem Soll liegen, ist bekannt.`]
+        : []),
+      this.data.knownFacts ? `- ${this.data.knownFacts}` : this.data.knownWarmRooms?.length ? "" : "- nichts",
+      "",
       `Erlaubter Temperaturbereich für den Plan: ${this.data.minTemperature} bis ${this.data.maxTemperature} °C.`,
       "",
       "Räume jetzt:",
@@ -444,7 +458,7 @@ export class AiManager {
       describeRegulation(
         heatingRooms(state)
           .filter((r) => !r.standalone)
-          .map((r) => analyzeRegulation(this.deps.history.samples, r.name, 48, this.now())),
+          .map((r) => analyzeRegulation(this.deps.history.samples, r.name, 48, this.now(), this.data.knownWarmRooms)),
       ) || "- keine Daten",
       "",
       describeSchedule(this.deps.scheduler.data, this.deps.scheduler.status),
