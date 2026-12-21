@@ -638,7 +638,7 @@ export class AiManager {
     ];
   }
 
-  private memoryTool(name: string, a: any): string | null {
+  memoryTool(name: string, a: any): string | null {
     const nextId = (xs: Array<{ id: number }>) => xs.reduce((m, x) => Math.max(m, x.id), 0) + 1;
     if (name === "save_note") {
       const text = String(a.text ?? "").trim().slice(0, 600);

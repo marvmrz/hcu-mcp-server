@@ -460,6 +460,44 @@ export function registerTools(server: McpServer, hcu: HcuClient, opts: ToolOptio
     );
 
     server.registerTool(
+      "ai_memory",
+      {
+        title: "KI-Manager: Notizen und Erinnerungen",
+        description:
+          "Notizen und Erinnerungen des KI-Managers verwalten. action: list | add_note (text) | delete_note (id) | add_reminder (time 'JJJJ-MM-TT HH:MM' Ortszeit, text = Aufgabe; zur Zeit meldet sich die KI von selbst mit einer Zusammenfassung in der App) | cancel_reminder (id) | daily (Tageswerte, text = Raum optional, days).",
+        inputSchema: {
+          action: z.enum(["list", "add_note", "delete_note", "add_reminder", "cancel_reminder", "daily"]),
+          text: z.string().max(600).optional(),
+          id: z.coerce.number().int().optional(),
+          time: z.string().optional(),
+          days: z.coerce.number().int().min(1).max(180).optional(),
+        },
+        annotations: WRITE,
+      },
+      async (a: { action: string; text?: string; id?: number; time?: string; days?: number }) => {
+        try {
+          if (a.action === "list") {
+            const d = ai.data;
+            const notes = (d.notes ?? []).map((n) => `- [${n.id}] ${n.at}: ${n.text}`);
+            const rem = (d.reminders ?? []).map((r) => `- [${r.id}] ${r.due}${r.doneAt ? " (erledigt)" : ""}: ${r.task}`);
+            return text(`Notizen:\n${notes.join("\n") || "- keine"}\n\nErinnerungen:\n${rem.join("\n") || "- keine"}`);
+          }
+          const map: Record<string, [string, unknown]> = {
+            add_note: ["save_note", { text: a.text }],
+            delete_note: ["delete_note", { id: a.id }],
+            add_reminder: ["set_reminder", { time: a.time, task: a.text }],
+            cancel_reminder: ["cancel_reminder", { id: a.id }],
+            daily: ["get_daily", { room: a.text, days: a.days }],
+          };
+          const [name, input] = map[a.action];
+          return text(ai.memoryTool(name, input) ?? "?");
+        } catch (err) {
+          return errorResult(err);
+        }
+      },
+    );
+
+    server.registerTool(
       "ai_manager_status",
       {
         title: "KI-Manager: Protokoll",
