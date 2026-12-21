@@ -138,6 +138,35 @@ actor DemoService: HomeService {
     func saveDisplaySchedule(_ s: DisplaySchedule) async throws { try await pause(); displaySchedule = s }
     func setDisplay(room: String, level: Double) async throws { try await pause(); displayLevels[room] = level }
 
+    func weather() async throws -> HomeWeather {
+        try await pause()
+        let now = Date()
+        let history = stride(from: 48.0, through: 0, by: -0.25).map { h -> HomeWeather.Point in
+            let t = now.addingTimeInterval(-h * 3600)
+            let hour = Double(Calendar.current.component(.hour, from: t))
+            return .init(t: t, temp: 3 + 3 * sin((hour - 9) / 24 * 2 * .pi))
+        }
+        return HomeWeather(location: .init(lat: 52.52, lon: 13.40, name: "Demo-Stadt"),
+                           current: .init(temp: history.last?.temp, humidity: 86, wind: 12, windDir: 230, condition: "CLOUDY",
+                                          daytime: "DAY", minToday: 0.8, maxToday: 5.9, at: now.addingTimeInterval(-300)),
+                           history: history)
+    }
+
+    func daily(days: Int) async throws -> DailyOverview {
+        try await pause()
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        return DailyOverview(days: (0..<min(days, 14)).reversed().map { i in
+            let d = Calendar.current.date(byAdding: .day, value: -i, to: .now) ?? .now
+            let lo = Double((i * 7) % 6) - 2
+            return .init(date: f.string(from: d), rooms: [
+                "Außen": .init(min: lo, max: lo + 6, avg: lo + 3, heatHours: nil),
+                "Bad": .init(min: 20, max: 23, avg: 21.5, heatHours: Double(8 - Int(lo))),
+                "Wohnzimmer": .init(min: 19, max: 21.5, avg: 20.2, heatHours: Double(5 - Int(lo) / 2)),
+            ])
+        })
+    }
+
     func history(room: String, hours: Int) async throws -> RoomHistory {
         try await pause()
         // Gedachter Verlauf einer trägen Fußbodenheizung: langsames Aufheizen, leichtes Überschwingen.

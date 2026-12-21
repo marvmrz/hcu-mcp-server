@@ -40,6 +40,7 @@ struct MainTabView: View {
             HomeView().tabItem { Label("Zuhause", systemImage: "house") }
             ModesView().tabItem { Label("Modi", systemImage: "slider.horizontal.3") }
             PresenceView().tabItem { Label("Anwesenheit", systemImage: "location") }
+            WeatherView().tabItem { Label("Wetter", systemImage: "cloud.sun") }
             AIView().tabItem { Label("KI", systemImage: "sparkles") }
         }
     }

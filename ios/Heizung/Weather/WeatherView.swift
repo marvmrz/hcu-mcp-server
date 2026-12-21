@@ -1,0 +1,470 @@
+import Charts
+import CoreLocation
+import SwiftUI
+
+/// Wetter an der Wohnung: HCU-Messung, DWD-Vorhersage, Warnungen, Regenradar und der Bezug zur Heizung.
+struct WeatherView: View {
+    @Environment(AppModel.self) private var model
+
+    @State private var home: HomeWeather?
+    @State private var hours: [BSWeather] = []
+    @State private var nowObs: BSWeather?
+    @State private var alerts: [BSAlert] = []
+    @State private var place: String?
+    @State private var nowcast: [NowcastPoint] = []
+    @State private var daily: DailyOverview?
+    @State private var problem: String?
+    @State private var loading = false
+
+    @State private var layers: Set<DWDLayer> = [.radar]
+    @State private var radarTime = RadarClock.latest()
+    @State private var radarOffset: Double = 0   // Minuten relativ zu "jetzt", −60 … +120
+    @State private var expandedAlert: String?
+
+    private var location: CLLocationCoordinate2D? {
+        if let l = home?.location { return .init(latitude: l.lat, longitude: l.lon) }
+        if let h = model.presence.homeLocation { return h }
+        if model.isDemo { return .init(latitude: 52.52, longitude: 13.40) }
+        return nil
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    hero
+                    if !alerts.isEmpty { alertsSection }
+                    if nowcast.contains(where: { $0.mmPerHour > 0.05 }) { nowcastSection }
+                    if !hours.isEmpty { hourlySection }
+                    if !hours.isEmpty || !(home?.history ?? []).isEmpty { tempChartSection }
+                    if !hours.isEmpty { daysSection }
+                    if location != nil { radarSection }
+                    if let d = daily, d.days.contains(where: { $0.outdoor != nil }) { heatingSection(d) }
+                    if let problem {
+                        Text(problem).font(.footnote).foregroundStyle(Theme.secondary)
+                    }
+                    Text("Wetterdaten: Deutscher Wetterdienst (über Bright Sky), Messung vor Ort: HCU")
+                        .font(.caption2).foregroundStyle(Theme.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 4)
+                }
+                .padding(16)
+            }
+            .screen("Wetter")
+            .refreshable { await load() }
+            .task { await load() }
+        }
+    }
+
+    // MARK: Oben: jetzt
+
+    private var currentTemp: Double? { home?.current?.temp ?? nowObs?.temperature }
+    private var currentIcon: String? {
+        let night = home?.current?.daytime == "NIGHT"
+        return WeatherIcon.fromHCU(home?.current?.condition, night: night) ?? nowObs?.icon ?? hours.first { $0.timestamp >= .now.addingTimeInterval(-3600) }?.icon
+    }
+    private var today: ForecastDay? { ForecastDay.from(hours).first { Calendar.current.isDateInToday($0.date) } }
+
+    private var hero: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(place ?? home?.location?.name ?? "Zuhause").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.inkAccent)
+                    Text(currentTemp.map { "\(Format.temp($0))°" } ?? "–")
+                        .font(.system(size: 64, weight: .semibold)).monospacedDigit()
+                        .foregroundStyle(.white)
+                    Text(WeatherIcon.label(currentIcon)).font(.headline).foregroundStyle(.white)
+                }
+                Spacer()
+                Image(systemName: WeatherIcon.symbol(currentIcon))
+                    .symbolRenderingMode(.multicolor)
+                    .font(.system(size: 56))
+                    .accessibilityHidden(true)
+            }
+            HStack(spacing: 0) {
+                heroStat("Tief", (home?.current?.minToday ?? today?.min).map { "\(Format.temp($0))°" })
+                heroStat("Hoch", (home?.current?.maxToday ?? today?.max).map { "\(Format.temp($0))°" })
+                heroStat("Feuchte", (home?.current?.humidity ?? nowObs?.relative_humidity).map { "\(Int($0)) %" })
+                heroStat("Wind", (home?.current?.wind ?? nowObs?.wind_speed).map { "\(Int($0.rounded())) km/h" })
+            }
+            if let at = home?.current?.at {
+                Text("Gemessen an der Wohnung, \(Format.relative(at))").font(.caption2).foregroundStyle(Color(hex: 0xBDB8AE))
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.ink, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(alignment: .center) { if loading && home == nil && hours.isEmpty { ProgressView().tint(.white) } }
+    }
+
+    private func heroStat(_ label: String, _ value: String?) -> some View {
+        VStack(spacing: 2) {
+            Text(value ?? "–").font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(.white)
+            Text(label).font(.caption2).foregroundStyle(Color(hex: 0xBDB8AE))
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: Warnungen
+
+    private var alertsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionTitle(title: "Unwetterwarnungen")
+            ForEach(alerts) { a in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Label(a.event_de?.capitalized ?? "Warnung", systemImage: "exclamationmark.triangle.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(severityColor(a.severity))
+                        Spacer()
+                        Text(severityLabel(a.severity)).font(.caption.weight(.semibold)).foregroundStyle(severityColor(a.severity))
+                    }
+                    Text(validity(a)).font(.caption).foregroundStyle(Theme.secondary)
+                    if expandedAlert == a.id, let d = a.description_de {
+                        Text(d).font(.footnote)
+                        if let i = a.instruction_de { Text(i).font(.footnote).foregroundStyle(Theme.secondary) }
+                    } else if let h = a.headline_de {
+                        Text(h).font(.footnote)
+                    }
+                }
+                .card()
+                .overlay(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 2).fill(severityColor(a.severity)).frame(width: 4).padding(.vertical, 12)
+                }
+                .onTapGesture { withAnimation { expandedAlert = expandedAlert == a.id ? nil : a.id } }
+            }
+        }
+    }
+
+    private func severityLabel(_ s: String?) -> String {
+        switch s { case "extreme": "Extrem"; case "severe": "Unwetter"; case "moderate": "Markant"; default: "Hinweis" }
+    }
+    private func severityColor(_ s: String?) -> Color {
+        switch s {
+        case "extreme": Color(hex: 0x8E2A8C)
+        case "severe": Color(hex: 0xC62828)
+        case "moderate": Theme.accent
+        default: Color(hex: 0xA07A00)
+        }
+    }
+    private func validity(_ a: BSAlert) -> String {
+        let f: (Date?) -> String = { d in d.map { $0.formatted(.dateTime.weekday(.abbreviated).hour().minute().locale(Locale(identifier: "de_DE"))) } ?? "offen" }
+        return "\(f(a.onset)) bis \(f(a.expires))"
+    }
+
+    // MARK: Regen in den nächsten 2 Stunden
+
+    private var nowcastSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionTitle(title: "Regen in den nächsten 2 Stunden")
+            VStack(alignment: .leading, spacing: 8) {
+                Text(nowcastSummary).font(.subheadline.weight(.semibold))
+                Chart(nowcast) { p in
+                    BarMark(x: .value("Zeit", p.time, unit: .minute), y: .value("mm/h", p.mmPerHour), width: .ratio(0.7))
+                        .foregroundStyle(Theme.cool)
+                        .clipShape(RoundedRectangle(cornerRadius: 2))
+                }
+                .chartYAxis {
+                    AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { v in
+                        AxisGridLine().foregroundStyle(Theme.line)
+                        AxisValueLabel { if let d = v.as(Double.self) { Text(String(format: "%.1f", d)) } }
+                    }
+                }
+                .chartXAxis {
+                    AxisMarks(values: .stride(by: .minute, count: 30)) { _ in
+                        AxisValueLabel(format: .dateTime.hour().minute().locale(Locale(identifier: "de_DE")))
+                    }
+                }
+                .frame(height: 90)
+                Text("Millimeter pro Stunde, laut DWD-Radar").font(.caption2).foregroundStyle(Theme.secondary)
+            }
+            .card()
+        }
+    }
+
+    private var nowcastSummary: String {
+        let future = nowcast.filter { $0.time >= .now.addingTimeInterval(-300) }
+        let raining = future.first.map { $0.mmPerHour > 0.05 } ?? false
+        if raining {
+            if let stop = future.first(where: { $0.mmPerHour <= 0.05 }) { return "Regnet gerade, hört etwa um \(Format.time(stop.time)) auf." }
+            return "Regnet gerade und hört in den nächsten 2 Stunden nicht auf."
+        }
+        if let start = future.first(where: { $0.mmPerHour > 0.05 }) { return "Regen ab etwa \(Format.time(start.time))." }
+        return "Kein Regen in Sicht."
+    }
+
+    // MARK: Stündlich
+
+    private var hourlySection: some View {
+        let next = hours.filter { $0.timestamp >= .now.addingTimeInterval(-3600) }.prefix(24)
+        return VStack(alignment: .leading, spacing: 8) {
+            SectionTitle(title: "Die nächsten 24 Stunden")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(Array(next)) { h in
+                        VStack(spacing: 6) {
+                            Text(h.timestamp.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).locale(Locale(identifier: "de_DE"))) + " Uhr")
+                                .font(.caption2).foregroundStyle(Theme.secondary)
+                            Image(systemName: WeatherIcon.symbol(h.icon)).symbolRenderingMode(.multicolor).font(.title3)
+                                .frame(height: 26)
+                                .accessibilityLabel(WeatherIcon.label(h.icon))
+                            Text("\(Format.temp(h.temperature))°").font(.subheadline.weight(.semibold)).monospacedDigit()
+                            Text(h.precipitation_probability.map { $0 >= 10 ? "\(Int($0)) %" : " " } ?? " ")
+                                .font(.caption2).foregroundStyle(Theme.cool)
+                        }
+                        .frame(width: 54)
+                    }
+                }
+                .padding(.vertical, 12).padding(.horizontal, 8)
+            }
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+    }
+
+    // MARK: Temperaturkurve: gemessen + Vorhersage
+
+    private var tempChartSection: some View {
+        let measured = (home?.history ?? []).filter { $0.temp != nil }
+        let forecast = hours.filter { $0.timestamp >= .now.addingTimeInterval(-3600) && $0.timestamp <= .now.addingTimeInterval(48 * 3600) }
+        let all = measured.compactMap(\.temp) + forecast.compactMap(\.temperature)
+        let lo = ((all.min() ?? 0) - 1).rounded(.down)
+        let hi = ((all.max() ?? 10) + 1).rounded(.up)
+        return VStack(alignment: .leading, spacing: 8) {
+            SectionTitle(title: "Außentemperatur")
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 14) {
+                    if !measured.isEmpty { legend("Gemessen", Theme.accent, dashed: false) }
+                    legend("Vorhersage DWD", Theme.cool, dashed: true)
+                }
+                .font(.caption).foregroundStyle(Theme.secondary)
+                Chart {
+                    ForEach(measured) { p in
+                        LineMark(x: .value("Zeit", p.t), y: .value("°C", p.temp ?? 0), series: .value("Reihe", "Gemessen"))
+                            .interpolationMethod(.monotone)
+                            .foregroundStyle(Theme.accent)
+                            .lineStyle(StrokeStyle(lineWidth: 2))
+                    }
+                    ForEach(forecast) { h in
+                        if let t = h.temperature {
+                            LineMark(x: .value("Zeit", h.timestamp), y: .value("°C", t), series: .value("Reihe", "Vorhersage"))
+                                .interpolationMethod(.monotone)
+                                .foregroundStyle(Theme.cool)
+                                .lineStyle(StrokeStyle(lineWidth: 2, dash: [5, 4]))
+                        }
+                    }
+                    RuleMark(x: .value("Jetzt", Date()))
+                        .foregroundStyle(Theme.secondary.opacity(0.4))
+                        .annotation(position: .top, alignment: .center) { Text("jetzt").font(.caption2).foregroundStyle(Theme.secondary) }
+                    if lo < 0 && hi > 0 {
+                        RuleMark(y: .value("Frost", 0)).foregroundStyle(Theme.cool.opacity(0.35)).lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 3]))
+                    }
+                }
+                .chartYScale(domain: lo...hi)
+                .chartYAxis {
+                    AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { v in
+                        AxisGridLine().foregroundStyle(Theme.line)
+                        AxisValueLabel { if let d = v.as(Double.self) { Text("\(Int(d))°") } }
+                    }
+                }
+                .chartXAxis {
+                    AxisMarks(values: .stride(by: .hour, count: 12)) { _ in
+                        AxisGridLine().foregroundStyle(Theme.line)
+                        AxisValueLabel(format: .dateTime.weekday(.abbreviated).hour().locale(Locale(identifier: "de_DE")))
+                    }
+                }
+                .frame(height: 170)
+                .accessibilityLabel("Außentemperatur, gemessen und vorhergesagt")
+            }
+            .card()
+        }
+    }
+
+    private func legend(_ text: String, _ color: Color, dashed: Bool) -> some View {
+        HStack(spacing: 5) {
+            Path { p in p.move(to: .init(x: 0, y: 1.5)); p.addLine(to: .init(x: 16, y: 1.5)) }
+                .stroke(color, style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: dashed ? [4, 3] : []))
+                .frame(width: 16, height: 3)
+            Text(text)
+        }
+    }
+
+    // MARK: 7 Tage
+
+    private var daysSection: some View {
+        let days = Array(ForecastDay.from(hours).filter { $0.date >= Calendar.current.startOfDay(for: .now) }.prefix(7))
+        let lo = days.map(\.min).min() ?? 0
+        let hi = days.map(\.max).max() ?? 10
+        return VStack(alignment: .leading, spacing: 8) {
+            SectionTitle(title: "7 Tage")
+            VStack(spacing: 0) {
+                ForEach(Array(days.enumerated()), id: \.element.id) { i, d in
+                    HStack(spacing: 10) {
+                        Text(Calendar.current.isDateInToday(d.date) ? "Heute" : d.date.formatted(.dateTime.weekday(.abbreviated).locale(Locale(identifier: "de_DE"))))
+                            .font(.subheadline.weight(.semibold)).frame(width: 52, alignment: .leading)
+                        Image(systemName: WeatherIcon.symbol(d.icon)).symbolRenderingMode(.multicolor).frame(width: 28)
+                            .accessibilityLabel(WeatherIcon.label(d.icon))
+                        Text(d.precipitationProbability.map { $0 >= 20 ? "\(Int($0)) %" : "" } ?? "")
+                            .font(.caption2).foregroundStyle(Theme.cool).frame(width: 34, alignment: .leading)
+                        Text("\(Int(d.min.rounded()))°").font(.subheadline).foregroundStyle(Theme.secondary).monospacedDigit().frame(width: 32, alignment: .trailing)
+                        RangeBar(lo: lo, hi: hi, from: d.min, to: d.max).frame(height: 6)
+                        Text("\(Int(d.max.rounded()))°").font(.subheadline.weight(.semibold)).monospacedDigit().frame(width: 32, alignment: .leading)
+                    }
+                    .padding(.vertical, 10)
+                    .accessibilityElement(children: .combine)
+                    if i < days.count - 1 { Divider().overlay(Theme.line) }
+                }
+            }
+            .padding(.horizontal, 14)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+    }
+
+    // MARK: Karte
+
+    private var radarSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionTitle(title: "Wetterkarte", trailing: layers.contains(.radar) ? radarLabel : nil)
+            VStack(spacing: 10) {
+                if let loc = location {
+                    RadarMap(center: loc, layers: layers, time: radarShownTime)
+                        .frame(height: 320)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                HStack(spacing: 8) {
+                    ForEach(DWDLayer.allCases) { l in
+                        Button {
+                            if layers.contains(l) { layers.remove(l) } else { layers.insert(l) }
+                        } label: {
+                            Label(l.title, systemImage: l.symbol).font(.footnote.weight(.semibold))
+                                .padding(.horizontal, 12).padding(.vertical, 7)
+                                .background(layers.contains(l) ? Theme.accentSoft : Theme.background, in: Capsule())
+                                .foregroundStyle(layers.contains(l) ? Theme.accent : Theme.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer()
+                }
+                if layers.contains(.radar) {
+                    HStack(spacing: 10) {
+                        Text("−1 h").font(.caption2).foregroundStyle(Theme.secondary)
+                        Slider(value: $radarOffset, in: -60...120, step: 5)
+                            .tint(Theme.cool)
+                            .accessibilityLabel("Zeitpunkt des Radarbilds")
+                            .accessibilityValue(radarLabel)
+                        Text("+2 h").font(.caption2).foregroundStyle(Theme.secondary)
+                        Button("Jetzt") { radarTime = RadarClock.latest(); radarOffset = 0 }
+                            .font(.footnote.weight(.semibold))
+                    }
+                }
+            }
+            .card()
+        }
+    }
+
+    private var radarShownTime: Date { radarTime.addingTimeInterval(radarOffset * 60) }
+    private var radarLabel: String {
+        let t = Format.time(radarShownTime)
+        return radarOffset > 0 ? "Vorhersage \(t)" : "Radar \(t)"
+    }
+
+    // MARK: Bezug zur Heizung
+
+    private func heatingSection(_ d: DailyOverview) -> some View {
+        let days = d.days.suffix(14).filter { $0.day != nil }
+        return VStack(alignment: .leading, spacing: 8) {
+            SectionTitle(title: "Wetter und Heizung", trailing: "14 Tage")
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Außentemperatur pro Tag").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondary)
+                Chart(days) { day in
+                    if let lo = day.outdoor?.min, let hi = day.outdoor?.max {
+                        BarMark(x: .value("Tag", day.day!, unit: .day), yStart: .value("min", lo), yEnd: .value("max", hi), width: .ratio(0.5))
+                            .foregroundStyle(Theme.cool)
+                            .clipShape(RoundedRectangle(cornerRadius: 3))
+                    }
+                }
+                .chartYAxis {
+                    AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { v in
+                        AxisGridLine().foregroundStyle(Theme.line)
+                        AxisValueLabel { if let x = v.as(Double.self) { Text("\(Int(x))°") } }
+                    }
+                }
+                .chartXAxis { dayAxis }
+                .frame(height: 110)
+
+                Text("Heizstunden aller Räume pro Tag").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondary)
+                Chart(days) { day in
+                    BarMark(x: .value("Tag", day.day!, unit: .day), y: .value("Stunden", day.heatHours), width: .ratio(0.5))
+                        .foregroundStyle(Theme.accent)
+                        .clipShape(RoundedRectangle(cornerRadius: 3))
+                }
+                .chartYAxis {
+                    AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { v in
+                        AxisGridLine().foregroundStyle(Theme.line)
+                        AxisValueLabel { if let x = v.as(Double.self) { Text("\(Int(x)) h") } }
+                    }
+                }
+                .chartXAxis { dayAxis }
+                .frame(height: 110)
+            }
+            .card()
+        }
+    }
+
+    private var dayAxis: some AxisContent {
+        AxisMarks(values: .stride(by: .day, count: 2)) { _ in
+            AxisValueLabel(format: .dateTime.day().month(.defaultDigits).locale(Locale(identifier: "de_DE")))
+        }
+    }
+
+    // MARK: Laden
+
+    private func load() async {
+        loading = true
+        defer { loading = false }
+        radarTime = RadarClock.latest()
+        problem = nil
+        let service = model.service
+        async let h = try? service.weather()
+        async let d = try? service.daily(days: 30)
+        home = await h
+        daily = await d
+        guard let loc = location else {
+            problem = "Für die Vorhersage fehlt der Ort der Wohnung. Lege ihn unter Anwesenheit fest."
+            return
+        }
+        async let f = try? BrightSky.shared.forecast(lat: loc.latitude, lon: loc.longitude)
+        async let c = try? BrightSky.shared.current(lat: loc.latitude, lon: loc.longitude)
+        async let a = try? BrightSky.shared.alerts(lat: loc.latitude, lon: loc.longitude)
+        async let n = try? BrightSky.shared.nowcast(lat: loc.latitude, lon: loc.longitude)
+        let fc = await f
+        hours = fc ?? hours
+        nowObs = await c
+        if let r = await a {
+            alerts = r.alerts.sorted { ($0.onset ?? .distantPast) < ($1.onset ?? .distantPast) }
+            place = r.location?.name_short ?? r.location?.name
+        }
+        nowcast = await n ?? []
+        if fc == nil { problem = "Der DWD ist gerade nicht erreichbar. Zieh nach unten, um es erneut zu versuchen." }
+    }
+}
+
+/// Balken von Tiefst- bis Höchstwert, innerhalb der Spanne aller Tage.
+private struct RangeBar: View {
+    var lo: Double, hi: Double, from: Double, to: Double
+    var body: some View {
+        GeometryReader { g in
+            let span = max(hi - lo, 1)
+            let x0 = (from - lo) / span * g.size.width
+            let x1 = (to - lo) / span * g.size.width
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.line)
+                Capsule()
+                    .fill(LinearGradient(colors: [Theme.cool, Theme.accent], startPoint: .leading, endPoint: .trailing))
+                    .frame(width: max(6, x1 - x0))
+                    .offset(x: x0)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
