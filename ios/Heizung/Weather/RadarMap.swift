@@ -58,7 +58,11 @@ struct RadarMap: UIViewRepresentable {
     func makeUIView(context: Context) -> MKMapView {
         let map = MKMapView()
         map.delegate = context.coordinator
-        map.pointOfInterestFilter = .excludingAll
+        // Gedämpfte, graue Karte: Wälder und Parks sind sonst grün und sehen aus wie leichter Regen.
+        let config = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
+        config.pointOfInterestFilter = .excludingAll
+        config.showsTraffic = false
+        map.preferredConfiguration = config
         map.showsCompass = false
         map.setRegion(MKCoordinateRegion(center: center, latitudinalMeters: 300_000, longitudinalMeters: 300_000), animated: false)
         let pin = MKPointAnnotation()
@@ -84,7 +88,7 @@ struct RadarMap: UIViewRepresentable {
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             if let tiles = overlay as? DWDTileOverlay {
                 let r = MKTileOverlayRenderer(tileOverlay: tiles)
-                r.alpha = tiles.layer == .radar ? 0.75 : 0.55
+                r.alpha = tiles.layer == .radar ? 0.9 : 0.55
                 return r
             }
             return MKOverlayRenderer(overlay: overlay)
