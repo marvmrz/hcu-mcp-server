@@ -505,17 +505,21 @@ struct WeatherView: View {
 
     private func heatingSection(_ days: [DayRow]) -> some View {
         let heatDays = days.filter { ($0.heat ?? 0) > 0 }
+        let temps = days.flatMap { [$0.lo, $0.hi].compactMap { $0 } }
+        let tLo = ((temps.min() ?? 0) - 2).rounded(.down)
+        let tHi = ((temps.max() ?? 10) + 2).rounded(.up)
         return VStack(alignment: .leading, spacing: 8) {
             SectionTitle(title: "Wetter und Heizung", trailing: "14 Tage")
             VStack(alignment: .leading, spacing: 10) {
                 Text("Außentemperatur pro Tag (Tief bis Hoch)").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondary)
                 Chart(days) { day in
                     if let lo = day.lo, let hi = day.hi {
-                        BarMark(x: .value("Tag", day.date, unit: .day), yStart: .value("min", lo), yEnd: .value("max", hi), width: .ratio(0.55))
+                        BarMark(x: .value("Tag", day.date, unit: .day), yStart: .value("min", lo), yEnd: .value("max", max(hi, lo + 0.3)), width: .ratio(0.55))
                             .foregroundStyle(Theme.cool)
                             .clipShape(RoundedRectangle(cornerRadius: 3))
                     }
                 }
+                .chartYScale(domain: tLo...tHi)
                 .chartYAxis {
                     AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { v in
                         AxisGridLine().foregroundStyle(Theme.line)
