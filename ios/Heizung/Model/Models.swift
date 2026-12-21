@@ -80,8 +80,8 @@ struct AIOverview: Codable, Equatable {
     var reports: [Report]? = nil
     var outdoor: Double? = nil
 
-    struct Note: Codable, Equatable, Identifiable { var id: String; var at: Date?; var text: String }
-    struct Reminder: Codable, Equatable, Identifiable { var id: String; var due: Date; var task: String }
+    struct Note: Codable, Equatable, Identifiable { var id: Int; var at: Date?; var text: String }
+    struct Reminder: Codable, Equatable, Identifiable { var id: Int; var due: Date; var task: String }
     struct Report: Codable, Equatable, Identifiable {
         var at: Date
         var task: String?
