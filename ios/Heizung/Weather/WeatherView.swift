@@ -20,6 +20,9 @@ struct WeatherView: View {
     @State private var radarTime = RadarClock.latest()
     @State private var radarOffset: Double = 0   // Minuten relativ zu "jetzt", −60 … +120
     @State private var expandedAlert: String?
+    @State private var mapImages: [DWDLayer: UIImage] = [:]
+    @State private var mapLoading = false
+    @State private var mapError: String?
 
     private var location: CLLocationCoordinate2D? {
         if let l = home?.location { return .init(latitude: l.lat, longitude: l.lon) }
@@ -327,9 +330,21 @@ struct WeatherView: View {
             SectionTitle(title: "Wetterkarte", trailing: layers.contains(.radar) ? radarLabel : nil)
             VStack(spacing: 10) {
                 if let loc = location {
-                    RadarMap(center: loc, layers: layers, time: radarShownTime)
+                    RadarMap(center: loc, area: RadarArea(center: loc), images: mapImages)
                         .frame(height: 320)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(alignment: .topTrailing) {
+                            if mapLoading {
+                                HStack(spacing: 6) {
+                                    ProgressView().controlSize(.mini)
+                                    Text("Karte lädt …").font(.caption2)
+                                }
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(.regularMaterial, in: Capsule())
+                                .padding(8)
+                            }
+                        }
+                        .task(id: mapKey) { await loadMap(loc) }
                 }
                 HStack(spacing: 8) {
                     ForEach(DWDLayer.allCases) { l in
@@ -345,9 +360,8 @@ struct WeatherView: View {
                     }
                     Spacer()
                 }
-                if RadarStatus.shared.failed > 0 {
-                    Text("Karte: \(RadarStatus.shared.failed) Kacheln nicht geladen (\(RadarStatus.shared.lastError ?? "?")), \(RadarStatus.shared.loaded) geladen")
-                        .font(.caption2).foregroundStyle(Theme.accent)
+                if let mapError {
+                    Text(mapError).font(.caption2).foregroundStyle(Theme.accent)
                 }
                 if layers.contains(.radar) {
                     HStack(spacing: 10) {
@@ -364,6 +378,33 @@ struct WeatherView: View {
             }
             .card()
         }
+    }
+
+    private var mapKey: String {
+        "\(layers.map(\.rawValue).sorted())|\(Int(radarShownTime.timeIntervalSince1970))"
+    }
+
+    /// Lädt die gewählten Ebenen für den gewählten Zeitpunkt. Kurz warten, damit beim Schieben
+    /// des Reglers nicht jeder Zwischenschritt angefragt wird.
+    private func loadMap(_ loc: CLLocationCoordinate2D) async {
+        try? await Task.sleep(for: .milliseconds(400))
+        if Task.isCancelled { return }
+        mapLoading = true
+        mapError = nil
+        defer { if !Task.isCancelled { mapLoading = false } }
+        let area = RadarArea(center: loc)
+        let time = radarShownTime
+        var next: [DWDLayer: UIImage] = [:]
+        for layer in DWDLayer.allCases where layers.contains(layer) {
+            do {
+                next[layer] = try await DWDImages.shared.image(layer, area: area, time: time)
+            } catch {
+                if Task.isCancelled { return }
+                mapError = "\(layer.title): Der DWD antwortet gerade sehr langsam. Später noch einmal versuchen."
+            }
+        }
+        if Task.isCancelled { return }
+        mapImages = next
     }
 
     private var radarShownTime: Date { radarTime.addingTimeInterval(radarOffset * 60) }
