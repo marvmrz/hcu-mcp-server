@@ -66,6 +66,52 @@ struct AIView: View {
                         .background(Theme.ink, in: RoundedRectangle(cornerRadius: 18))
                     }
 
+                    if let rs = o.reminders, !rs.isEmpty {
+                        SectionTitle(title: "Erinnerungen")
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(rs) { r in
+                                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                    Image(systemName: "bell").foregroundStyle(Theme.accent)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        MarkdownText(text: r.task, selectable: false).font(.subheadline)
+                                        Text(r.due.formatted(.dateTime.weekday(.abbreviated).day().month().hour().minute().locale(Locale(identifier: "de_DE"))))
+                                            .font(.caption).foregroundStyle(Theme.secondary)
+                                    }
+                                }
+                            }
+                        }
+                        .card()
+                    }
+
+                    if let reports = o.reports, !reports.isEmpty {
+                        SectionTitle(title: "Berichte der KI")
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(reports.prefix(5))) { r in
+                                DisclosureGroup {
+                                    MarkdownText(text: r.text, selectable: true).font(.footnote).padding(.vertical, 6)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(r.task ?? "Bericht").font(.subheadline.weight(.semibold)).lineLimit(1)
+                                        Text(Format.relative(r.at)).font(.caption).foregroundStyle(Theme.secondary)
+                                    }
+                                }
+                                .padding(.vertical, 8)
+                            }
+                        }
+                        .card()
+                    }
+
+                    if let notes = o.notes, !notes.isEmpty {
+                        SectionTitle(title: "Was sich die KI gemerkt hat")
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(notes) { n in
+                                Label { MarkdownText(text: n.text, selectable: false) } icon: { Image(systemName: "bookmark") }
+                                    .font(.footnote)
+                            }
+                        }
+                        .card()
+                    }
+
                     if let reg = o.regulation, !reg.isEmpty {
                         SectionTitle(title: "Regelung (48 h)")
                         VStack(spacing: 0) {

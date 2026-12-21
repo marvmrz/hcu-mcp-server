@@ -75,6 +75,19 @@ struct AIOverview: Codable, Equatable {
     var next: [Planned]
     var offsets: [OffsetCheck]?
     var regulation: [Regulation]? = nil
+    var notes: [Note]? = nil
+    var reminders: [Reminder]? = nil
+    var reports: [Report]? = nil
+    var outdoor: Double? = nil
+
+    struct Note: Codable, Equatable, Identifiable { var id: String; var at: Date?; var text: String }
+    struct Reminder: Codable, Equatable, Identifiable { var id: String; var due: Date; var task: String }
+    struct Report: Codable, Equatable, Identifiable {
+        var at: Date
+        var task: String?
+        var text: String
+        var id: Date { at }
+    }
 
     struct Regulation: Codable, Equatable, Identifiable {
         var roomId: String
