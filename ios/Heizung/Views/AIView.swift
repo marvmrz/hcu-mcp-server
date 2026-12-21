@@ -46,7 +46,12 @@ struct AIView: View {
                             .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 14))
                     }
 
-                    if !o.next.isEmpty {
+                    if model.home?.vacation.active == true, let v = model.home?.vacation.until {
+                        Label("Urlaub bis \(Format.day(v)), alle Räume \(Format.temp(model.home?.vacation.temperature ?? 17)) °C. Der Heizplan ist bis dahin ausgesetzt.", systemImage: "suitcase")
+                            .font(.footnote)
+                            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Theme.coolSoft, in: RoundedRectangle(cornerRadius: 14))
+                    } else if !o.next.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("HEIZPLAN, NÄCHSTE 24 STUNDEN").font(.caption.weight(.semibold)).foregroundStyle(Theme.inkAccent)
                             ForEach(o.next.prefix(8)) { n in
