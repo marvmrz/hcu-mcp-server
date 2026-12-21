@@ -184,6 +184,32 @@ export function homeClimate(state: SystemState): HomeClimate {
   };
 }
 
+/** Urlaub oder Eco, die den Heizplan aussetzen; null im Normalbetrieb. */
+export function absenceOverride(state: SystemState | null): { mode: "vacation" | "eco"; temp: number | null; until: string | null } | null {
+  if (!state) return null;
+  const ic: Json = state.home?.functionalHomes?.INDOOR_CLIMATE ?? {};
+  const vm: Json = (state.home as Json)?.vacationMode ?? {};
+  const type: string | null = ic.absenceType ?? null;
+  const vacation = type === "VACATION" || vm.vacationModeActive === true;
+  if (!vacation && (!type || type === "NOT_ABSENT" || type === "PARTY")) return null;
+  let until: string | null = null;
+  const m = /^(\d{4})_(\d{2})_(\d{2}) (\d{2}):(\d{2})$/.exec(String(ic.absenceEndTime ?? ""));
+  if (m && Number(m[1]) < 2100) {
+    // Ortszeit Berlin -> ISO
+    const guess = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+    const p = Object.fromEntries(
+      new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Berlin", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })
+        .formatToParts(new Date(guess))
+        .map((x) => [x.type, x.value]),
+    );
+    const asLocal = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute);
+    until = new Date(guess - (asLocal - guess)).toISOString();
+  }
+  return vacation
+    ? { mode: "vacation", temp: num(vm.setPointTemperature) ?? num(ic.lastVacationTemperature), until }
+    : { mode: "eco", temp: num(ic.ecoTemperature), until };
+}
+
 /** Findet einen Raum über ID oder Namen (ohne Groß-/Kleinschreibung, auch Teilnamen). */
 export function findRoom(state: SystemState, query: string): HeatingRoom {
   const rooms = heatingRooms(state);

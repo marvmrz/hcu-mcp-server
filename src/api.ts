@@ -5,7 +5,7 @@
 import { analyzeRegulation, type Rating } from "./regulation.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { HcuClient } from "./hcu/client.js";
-import { HeatingService, findRoom, heatingRooms, homeClimate, type HeatingRoom } from "./heating.js";
+import { HeatingService, absenceOverride, findRoom, heatingRooms, homeClimate, type HeatingRoom } from "./heating.js";
 import { roomKey, type Scheduler } from "./schedule.js";
 import { deviceOffset, offsetAdvice, outdoorTemperature, type AiManager, type Sample } from "./ai-manager.js";
 import type { Presence, PresenceState } from "./presence.js";
@@ -155,7 +155,8 @@ export function createApi(deps: ApiDeps) {
     if (parts[0] === "rooms" && parts[1]) {
       await ready();
       const room = roomById(parts[1]);
-      if (method === "GET" && parts.length === 2) return { ...roomJson(room), today: deps.scheduler.today(room.name) };
+      if (method === "GET" && parts.length === 2)
+        return { ...roomJson(room), today: deps.scheduler.today(room.name), override: absenceOverride(deps.hcu.state) };
       if (method === "GET" && parts[2] === "history") {
         const hours = Math.min(168, Math.max(1, Number(query.get("hours")) || 24));
         return roomHistory(deps.ai.samples, room.name, hours);
@@ -212,7 +213,12 @@ export function createApi(deps: ApiDeps) {
           limits: { min: d.minTemperature, max: d.maxTemperature, maxStep: 1 },
           ...aiSummary(),
           log,
-          next: deps.scheduler.upcoming(24),
+          next: (() => {
+            const o = absenceOverride(deps.hcu.state);
+            if (!o) return deps.scheduler.upcoming(24);
+            if (!o.until) return [];
+            return [{ time: o.until, room: "Alle Räume", temperature: null, reason: `${o.mode === "vacation" ? "Urlaub" : "Eco-Modus"} endet, Heizplan läuft wieder` }];
+          })(),
           notes: (d.notes ?? []).map((n) => ({ id: n.id, at: n.at, text: n.text })),
           reminders: (d.reminders ?? []).filter((r) => !r.doneAt).map((r) => ({ id: r.id, due: r.due, task: r.task })),
           reports: d.log

@@ -152,3 +152,20 @@ describe("App-API", () => {
     expect(e.body.enabled).toBe(true);
   });
 });
+
+describe("Urlaub/Eco", () => {
+  it("erkennt Urlaub mit Ende in Ortszeit", async () => {
+    const { absenceOverride } = await import("../src/heating.js");
+    const st = {
+      home: { vacationMode: { vacationModeActive: true, setPointTemperature: 17 }, functionalHomes: { INDOOR_CLIMATE: { absenceType: "VACATION", absenceEndTime: "2026_12_28 08:00", ecoTemperature: 17 } } },
+      devices: {},
+      groups: {},
+    } as any;
+    expect(absenceOverride(st)).toEqual({ mode: "vacation", temp: 17, until: "2026-12-28T07:00:00.000Z" });
+    st.home.vacationMode.vacationModeActive = false;
+    st.home.functionalHomes.INDOOR_CLIMATE = { absenceType: "PERMANENT", absenceEndTime: "2100_12_31 23:59", ecoTemperature: 17 };
+    expect(absenceOverride(st)).toEqual({ mode: "eco", temp: 17, until: null });
+    st.home.functionalHomes.INDOOR_CLIMATE.absenceType = "NOT_ABSENT";
+    expect(absenceOverride(st)).toBeNull();
+  });
+});
