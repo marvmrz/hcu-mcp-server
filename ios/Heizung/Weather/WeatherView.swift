@@ -167,14 +167,14 @@ struct WeatherView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(nowcastSummary).font(.subheadline.weight(.semibold))
                 Chart(nowcast) { p in
-                    BarMark(x: .value("Zeit", p.time, unit: .minute), y: .value("mm/h", p.mmPerHour), width: .ratio(0.7))
+                    BarMark(x: .value("Zeit", p.time), y: .value("mm/h", p.mmPerHour), width: .fixed(7))
                         .foregroundStyle(Theme.cool)
                         .clipShape(RoundedRectangle(cornerRadius: 2))
                 }
                 .chartYAxis {
                     AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { v in
                         AxisGridLine().foregroundStyle(Theme.line)
-                        AxisValueLabel { if let d = v.as(Double.self) { Text(String(format: "%.1f", d)) } }
+                        AxisValueLabel { if let d = v.as(Double.self) { Text(d.formatted(.number.precision(.fractionLength(1)).locale(Locale(identifier: "de_DE")))) } }
                     }
                 }
                 .chartXAxis {
@@ -203,15 +203,17 @@ struct WeatherView: View {
     // MARK: Stündlich
 
     private var hourlySection: some View {
-        let next = hours.filter { $0.timestamp >= .now.addingTimeInterval(-3600) }.prefix(24)
+        let next = hours.filter { $0.timestamp > .now.addingTimeInterval(-3600) }.prefix(24)
         return VStack(alignment: .leading, spacing: 8) {
             SectionTitle(title: "Die nächsten 24 Stunden")
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
                     ForEach(Array(next)) { h in
                         VStack(spacing: 6) {
-                            Text(h.timestamp.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).locale(Locale(identifier: "de_DE"))) + " Uhr")
-                                .font(.caption2).foregroundStyle(Theme.secondary)
+                            Text(h.timestamp <= .now ? "Jetzt" : h.timestamp.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).locale(Locale(identifier: "de_DE"))))
+                                .font(.caption2.weight(h.timestamp <= .now ? .semibold : .regular))
+                                .foregroundStyle(h.timestamp <= .now ? Theme.text : Theme.secondary)
+                                .lineLimit(1)
                             Image(systemName: WeatherIcon.symbol(h.icon)).symbolRenderingMode(.multicolor).font(.title3)
                                 .frame(height: 26)
                                 .accessibilityLabel(WeatherIcon.label(h.icon))
@@ -233,6 +235,8 @@ struct WeatherView: View {
     private var tempChartSection: some View {
         let measured = (home?.history ?? []).filter { $0.temp != nil }
         let forecast = hours.filter { $0.timestamp >= .now.addingTimeInterval(-3600) && $0.timestamp <= .now.addingTimeInterval(48 * 3600) }
+        let start = min(measured.first?.t ?? .now, .now.addingTimeInterval(-6 * 3600))
+        let end = Date().addingTimeInterval(48 * 3600)
         let all = measured.compactMap(\.temp) + forecast.compactMap(\.temperature)
         let lo = ((all.min() ?? 0) - 1).rounded(.down)
         let hi = ((all.max() ?? 10) + 1).rounded(.up)
@@ -242,6 +246,10 @@ struct WeatherView: View {
                 HStack(spacing: 14) {
                     if !measured.isEmpty { legend("Gemessen", Theme.accent, dashed: false) }
                     legend("Vorhersage DWD", Theme.cool, dashed: true)
+                    Spacer()
+                    if let t = home?.current?.temp ?? nowObs?.temperature {
+                        Text("jetzt \(Format.temp(t))°").font(.caption.weight(.semibold)).foregroundStyle(Theme.text)
+                    }
                 }
                 .font(.caption).foregroundStyle(Theme.secondary)
                 Chart {
@@ -249,7 +257,14 @@ struct WeatherView: View {
                         LineMark(x: .value("Zeit", p.t), y: .value("°C", p.temp ?? 0), series: .value("Reihe", "Gemessen"))
                             .interpolationMethod(.monotone)
                             .foregroundStyle(Theme.accent)
-                            .lineStyle(StrokeStyle(lineWidth: 2))
+                            .lineStyle(StrokeStyle(lineWidth: 2.5))
+                    }
+                    // Solange erst wenige Messungen da sind, als Punkte zeigen
+                    if measured.count < 4 {
+                        ForEach(measured) { p in
+                            PointMark(x: .value("Zeit", p.t), y: .value("°C", p.temp ?? 0))
+                                .foregroundStyle(Theme.accent).symbolSize(40)
+                        }
                     }
                     ForEach(forecast) { h in
                         if let t = h.temperature {
@@ -260,13 +275,14 @@ struct WeatherView: View {
                         }
                     }
                     RuleMark(x: .value("Jetzt", Date()))
-                        .foregroundStyle(Theme.secondary.opacity(0.4))
-                        .annotation(position: .top, alignment: .center) { Text("jetzt").font(.caption2).foregroundStyle(Theme.secondary) }
+                        .foregroundStyle(Theme.secondary.opacity(0.5))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                     if lo < 0 && hi > 0 {
                         RuleMark(y: .value("Frost", 0)).foregroundStyle(Theme.cool.opacity(0.35)).lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 3]))
                     }
                 }
                 .chartYScale(domain: lo...hi)
+                .chartXScale(domain: start...end)
                 .chartYAxis {
                     AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { v in
                         AxisGridLine().foregroundStyle(Theme.line)
@@ -274,9 +290,16 @@ struct WeatherView: View {
                     }
                 }
                 .chartXAxis {
-                    AxisMarks(values: .stride(by: .hour, count: 12)) { _ in
-                        AxisGridLine().foregroundStyle(Theme.line)
-                        AxisValueLabel(format: .dateTime.weekday(.abbreviated).hour().locale(Locale(identifier: "de_DE")))
+                    // Tageswechsel beschriften, dazwischen feine Linien alle 6 Stunden
+                    AxisMarks(values: .stride(by: .hour, count: 6)) { v in
+                        let d = v.as(Date.self) ?? .now
+                        let midnight = Calendar.current.component(.hour, from: d) == 0
+                        AxisGridLine().foregroundStyle(midnight ? Theme.secondary.opacity(0.35) : Theme.line)
+                        if midnight {
+                            AxisValueLabel(anchor: .topLeading) {
+                                Text(d.formatted(.dateTime.weekday(.abbreviated).locale(Locale(identifier: "de_DE"))))
+                            }
+                        }
                     }
                 }
                 .frame(height: 170)
