@@ -485,7 +485,9 @@ export function registerTools(server: McpServer, hcu: HcuClient, opts: ToolOptio
           intervalMinutes: z.number().int().optional(),
           minTemperature: z.number().optional(),
           maxTemperature: z.number().optional(),
-          knownWarmRooms: z.array(z.string()).optional().describe("Räume, die bekanntermaßen ohne eigenes Heizen warm werden (vor Ort geprüft); ersetzt die Liste"),
+          knownWarmRooms: z
+            .preprocess((v) => (typeof v === "string" ? (v.trim().startsWith("[") ? JSON.parse(v) : v.split(",").map((x) => x.trim()).filter(Boolean)) : v), z.array(z.string()))
+            .optional().describe("Räume, die bekanntermaßen ohne eigenes Heizen warm werden (vor Ort geprüft); ersetzt die Liste"),
           knownFacts: z.string().max(1000).optional().describe("Weitere vor Ort geklärte Fakten, die die KI nicht erneut als Problem melden soll"),
         },
         annotations: WRITE,
