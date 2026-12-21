@@ -189,4 +189,6 @@ actor DemoService: HomeService {
     }
 
     private func pause() async throws { try await Task.sleep(for: .milliseconds(250)) }
+
+    func widgetToken() async throws -> String { throw ServiceError(message: "Im Demo-Modus gibt es keine Widgets.") }
 }

@@ -21,6 +21,8 @@ protocol HomeService: Sendable {
     func daily(days: Int) async throws -> DailyOverview
     func saveDisplaySchedule(_ s: DisplaySchedule) async throws
     func setDisplay(room: String, level: Double) async throws
+    /// Eigener Schlüssel nur zum Lesen der Widget-Daten (POST /api/v1/widget-token).
+    func widgetToken() async throws -> String
 }
 
 struct ServiceError: LocalizedError {

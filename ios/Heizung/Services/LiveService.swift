@@ -47,6 +47,12 @@ final class LiveService: HomeService, @unchecked Sendable {
     }
 
     func ai() async throws -> AIOverview { try await get("ai") }
+
+    func widgetToken() async throws -> String {
+        struct Reply: Decodable { var token: String }
+        let reply: Reply = try await send("widget-token", method: "POST", body: [String: String]())
+        return reply.token
+    }
     func setAI(enabled: Bool) async throws { try await post("ai/enabled", ["enabled": enabled]) }
 
     func chat(_ messages: [ChatMessage]) async throws -> ChatReply {

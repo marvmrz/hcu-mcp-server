@@ -1,6 +1,7 @@
 import Foundation
 import LocalAuthentication
 import Observation
+import WidgetKit
 
 /// Zentraler Zustand der App: Anmeldung, Sperre und die zuletzt geladenen Daten.
 @MainActor
@@ -68,6 +69,8 @@ final class AppModel {
 
     func signOut() {
         Keychain.delete()
+        WidgetStore.clear()
+        WidgetCenter.shared.reloadAllTimelines()
         chat = []
         presence.stop()
         home = nil
@@ -102,6 +105,7 @@ final class AppModel {
         do {
             home = try await service.home()
             error = nil
+            await updateWidgets()
         } catch {
             show(error)
         }
@@ -115,6 +119,34 @@ final class AppModel {
         } catch {
             show(error)
         }
+    }
+
+    // MARK: Widgets
+
+    /// Legt den aktuellen Stand für die Widgets ab und besorgt einmalig den Lese-Schlüssel.
+    private func updateWidgets() async {
+        guard !isDemo, let home, let live = service as? LiveService else { return }
+        let previous = WidgetStore.snapshot
+        let people = home.presence.people
+        WidgetStore.snapshot = WidgetData(
+            updatedAt: Date(),
+            rooms: home.rooms.map {
+                .init(id: $0.id, name: $0.name, actual: $0.actual, target: $0.target,
+                      humidity: $0.humidity, heating: $0.heating, valve: $0.valve)
+            },
+            outdoor: previous?.outdoor,
+            mode: .init(
+                vacation: home.vacation.active ? .init(until: home.vacation.until, temp: home.vacation.temperature) : nil,
+                eco: home.eco.active ? .init(until: home.eco.until, temp: home.eco.temperature) : nil),
+            presence: people.isEmpty ? nil : .init(home: people.filter { $0.state == .home }.count, total: people.count),
+            ai: .init(enabled: home.ai.enabled, summaryShort: previous?.ai?.summaryShort))
+        if WidgetStore.token == nil || WidgetStore.server != live.baseURL {
+            if let token = try? await live.widgetToken() {
+                WidgetStore.server = live.baseURL
+                WidgetStore.token = token
+            }
+        }
+        WidgetCenter.shared.reloadAllTimelines()
     }
 
     func show(_ error: Error) {
