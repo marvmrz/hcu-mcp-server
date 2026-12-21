@@ -509,7 +509,7 @@ struct WeatherView: View {
         let tLo = ((temps.min() ?? 0) - 2).rounded(.down)
         let tHi = ((temps.max() ?? 10) + 2).rounded(.up)
         return VStack(alignment: .leading, spacing: 8) {
-            SectionTitle(title: "Wetter und Heizung", trailing: "14 Tage")
+            SectionTitle(title: "Die letzten 14 Tage")
             VStack(alignment: .leading, spacing: 10) {
                 Text("Außentemperatur pro Tag (Tief bis Hoch)").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondary)
                 Chart(days) { day in
