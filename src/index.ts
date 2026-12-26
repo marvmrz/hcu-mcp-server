@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { estimateCooling, isFloorComfortRoom, stopEarlyFromCooling } from "./regulation.js";
 import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -16,9 +17,9 @@ import { DEFAULT_PRESENCE, Presence, type PresenceData } from "./presence.js";
 import { createApi } from "./api.js";
 import { DEFAULT_DISPLAYS, DisplayScheduler, type DisplayData } from "./displays.js";
 import { HeatingService, findRoom } from "./heating.js";
-import { AiManager, DEFAULT_AI, History, type AiData, type HistoryData } from "./ai-manager.js";
+import { AiManager, DEFAULT_AI, History, type AiData, type HistoryData, type Sample } from "./ai-manager.js";
 
-export const VERSION = "0.7.5";
+export const VERSION = "0.8.0";
 /** Version des Plugin-Images (vom Loader gesetzt); ohne Loader gleich der App-Version */
 const IMAGE_VERSION = process.env.HCU_IMAGE_VERSION ?? VERSION;
 
@@ -54,8 +55,11 @@ async function main(): Promise<void> {
   const heatingService = new HeatingService(hcu);
   const findRoomName = (q: string) => findRoom(hcu.state, q);
   const presence = new Presence(new JsonStore<PresenceData>(join(config.dataDir, "presence.json"), DEFAULT_PRESENCE));
+  // eslint-disable-next-line prefer-const
+  let coolingSamples: () => Sample[] = () => [];
   const scheduler = new Scheduler({
     setback: () => presence.setback(),
+    stopEarly: (room) => (isFloorComfortRoom(room) ? 0 : stopEarlyFromCooling(estimateCooling(coolingSamples(), room).ratePerHour)),
     store: new JsonStore<ScheduleData>(join(config.dataDir, "schedule.json"), DEFAULT_SCHEDULE),
     getState: () => (hcu.isReady ? hcu.state : null),
     setTemperature: async (groupId, t) => {
@@ -65,6 +69,7 @@ async function main(): Promise<void> {
   });
   scheduler.start();
 
+  coolingSamples = () => ai.samples;
   const ai: AiManager = new AiManager({
     store: new JsonStore<AiData>(join(config.dataDir, "ai.json"), DEFAULT_AI),
     history: new History(new JsonStore<HistoryData>(join(config.dataDir, "history.json"), { samples: [] })),

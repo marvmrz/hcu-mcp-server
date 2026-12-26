@@ -375,7 +375,7 @@ export function registerTools(server: McpServer, hcu: HcuClient, opts: ToolOptio
         inputSchema: {},
         annotations: READ_ONLY,
       },
-      wrap(async () => text(describeSchedule(scheduler.data, await scheduler.tick()))),
+      wrap(async () => text(describeSchedule(scheduler.data, await scheduler.tick(), (r) => scheduler.stopFor(r)))),
     );
 
     server.registerTool(
@@ -437,7 +437,7 @@ export function registerTools(server: McpServer, hcu: HcuClient, opts: ToolOptio
       },
       wrap(async ({ enabled, leadMinutes }: { enabled: boolean; leadMinutes?: number }) => {
         scheduler.setEnabled(enabled, leadMinutes);
-        return text(describeSchedule(scheduler.data, await scheduler.tick()));
+        return text(describeSchedule(scheduler.data, await scheduler.tick(), (r) => scheduler.stopFor(r)));
       }),
     );
   }

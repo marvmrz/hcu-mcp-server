@@ -184,3 +184,48 @@ export function describeRegulation(reports: RegulationReport[]): string {
   const label: Record<Rating, string> = { gut: "gut", zu_warm: "zu warm", zu_kalt: "zu kalt", schwankt: "schwankt", ziel_verfehlt: "Ziel nicht erreicht", zu_wenig_daten: "zu wenig Daten" };
   return reports.map((r) => `- ${r.room} (${r.hours} Std.): ${label[r.rating]}. ${r.findings.join(" ")}`).join("\n");
 }
+
+/**
+ * Auskühlen ohne Heizen: mittlere Abnahme in °C pro Stunde aus Abschnitten
+ * von mindestens 3 Stunden, in denen nicht geheizt wurde und der Raum über dem Soll lag.
+ */
+export function estimateCooling(samples: Sample[], room: string, days = 7, now = Date.now()): { ratePerHour: number | null; hours: number } {
+  const key = roomKey(room).toLowerCase();
+  const ss = samples
+    .filter((s) => s.t >= now - days * 86_400_000 && s.room.toLowerCase() === key && typeof s.actual === "number" && typeof s.setPoint === "number")
+    .sort((a, b) => a.t - b.t);
+  const rates: Array<{ rate: number; h: number }> = [];
+  let start = -1;
+  const close = (end: number) => {
+    if (start < 0) return;
+    const a = ss[start];
+    const b = ss[end];
+    const h = (b.t - a.t) / 3_600_000;
+    if (h >= 3) rates.push({ rate: (a.actual! - b.actual!) / h, h });
+    start = -1;
+  };
+  for (let i = 0; i < ss.length; i++) {
+    const s = ss[i];
+    const coasting = (s.valve ?? 0) <= 5 && s.actual! > s.setPoint! + 0.3;
+    const gap = i > 0 && s.t - ss[i - 1].t > 40 * 60_000;
+    if (!coasting || gap) close(i - 1);
+    if (coasting && start < 0) start = i;
+  }
+  close(ss.length - 1);
+  const hours = rates.reduce((x, r) => x + r.h, 0);
+  if (hours < 6) return { ratePerHour: null, hours: Math.round(hours) };
+  const rate = rates.reduce((x, r) => x + r.rate * r.h, 0) / hours;
+  return { ratePerHour: Math.max(0, Math.round(rate * 1000) / 1000), hours: Math.round(hours) };
+}
+
+/** Räume, in denen morgens der warme Boden zählt: dort nicht automatisch früher aufhören. */
+export function isFloorComfortRoom(room: string): boolean {
+  return FLOOR_COMFORT.test(room);
+}
+
+/** Minuten früher aufhören: so lange, wie der Raum braucht, um 0,5 °C abzukühlen (15er-Schritte, höchstens 120). */
+export function stopEarlyFromCooling(ratePerHour: number | null): number {
+  if (ratePerHour === null) return 0;
+  if (ratePerHour <= 0.25 / 2) return 120;
+  return Math.min(120, Math.round(((0.5 / ratePerHour) * 60) / 15) * 15);
+}

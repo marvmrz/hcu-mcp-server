@@ -50,6 +50,18 @@ describe("Planberechnung", () => {
     expect(targetTemperature(bath, at(6, 23), 360)).toBe(23);
   });
 
+  it("hört bei trägen Räumen vor der Absenkung früher auf (höchstens ein Drittel des Zeitraums)", () => {
+    // Werktags 16–22 Uhr 21 °C: 120 Min früher aus -> ab 20:00 schon 19
+    expect(targetTemperature(living, at(0, 19, 59), 90, 120)).toBe(21);
+    expect(targetTemperature(living, at(0, 20), 90, 120)).toBe(19);
+    // Bad 06–08: nur 40 Min (ein Drittel von 2 Std.)
+    const bath: RoomSchedule = { base: 21, periods: [{ days: "täglich", from: "06:00", to: "08:00", temperature: 23 }] };
+    expect(targetTemperature(bath, at(0, 7, 15), 0, 120)).toBe(23);
+    expect(targetTemperature(bath, at(0, 7, 30), 0, 120)).toBe(21);
+    // fester Wert im Raum hat Vorrang
+    expect(targetTemperature({ ...living, stopEarlyMinutes: 0 }, at(0, 21), 90, 120)).toBe(21);
+  });
+
   it("rechnet Minute der Woche in Berliner Zeit", () => {
     // Donnerstag 17.12.2026, 18:40 UTC = 19:40 in Berlin
     expect(minuteOfWeek(new Date("2026-12-17T18:40:00Z"), "Europe/Berlin")).toBe(at(3, 19, 40));

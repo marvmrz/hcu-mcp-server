@@ -6,7 +6,7 @@
  * Temperaturen bleiben in einem festen Bereich, jede Änderung wird mit Begründung protokolliert.
  * Die Regelung selbst bleibt lokal: Fällt die KI aus, läuft der Plan unverändert weiter.
  */
-import { analyzeRegulation, describeRegulation } from "./regulation.js";
+import { analyzeRegulation, describeRegulation, estimateCooling } from "./regulation.js";
 import Anthropic from "@anthropic-ai/sdk";
 import type { BetaMessageParam, BetaTool, BetaToolResultBlockParam } from "@anthropic-ai/sdk/resources/beta/messages/messages.js";
 import { JsonStore } from "./store.js";
@@ -311,6 +311,7 @@ So arbeitest du:
 - Halte dich an die Wünsche des Haushalts. Wenn Wünsche und Messwerte sich widersprechen, schreib das in die Zusammenfassung statt hart einzugreifen.
 - Jede Änderung braucht eine kurze, konkrete Begründung mit Messwerten.
 - Temperatur-Offset (Thermostat misst systematisch falsch): Ohne Vergleichsmessung lässt sich das nicht sicher erkennen. Gibt es Vergleichsmessungen mit einer Empfehlung, nenne sie in der Zusammenfassung. Den Offset kannst du nicht selbst setzen, er wird in der Homematic-IP-App in den Einstellungen des Thermostats eingetragen.
+- Die Wohnung ist sehr gut gedämmt und kühlt ohne Heizen nur extrem langsam ab (rund 1 °C in drei Tagen); auch der warme Estrich gibt noch lange Wärme ab. Einmal zu warm geheizt bleibt es lange zu warm. Deshalb: lieber knapp heizen als überheizen, Vorlauf eher kurz, Soll nicht „zur Sicherheit“ anheben. Der Plan hört vor einer Absenkung automatisch früher auf (siehe „Auskühlen“ im Zustand).
 - Bad und Dusche morgens: Entscheidend ist ein warmer Boden, nicht dass die Raumluft das Soll erreicht. Der Boden ist warm, wenn vor und im Zeitfenster lange genug (rund 1,5 Stunden volle Leistung) geheizt wurde. Fehlt das, verlängere den Vorlauf; erhöhe dort nicht das Soll, nur weil die Raumtemperatur es nicht erreicht.
 - Was unter „Vor Ort geklärt“ steht, ist erledigt: nicht wieder als Problem melden oder prüfen lassen. Erwähne es höchstens, wenn sich etwas deutlich ändert.
 - Wiederhole nicht in jedem Durchlauf dieselben Hinweise. Wenn sich seit dem letzten Durchlauf nichts Neues ergeben hat, genügt ein kurzer Satz.
@@ -619,6 +620,15 @@ export class AiManager {
       "Räume jetzt:",
       ...rooms,
       "",
+      "Auskühlen ohne Heizen (gemessen, letzte 7 Tage):",
+      ...heatingRooms(state)
+        .filter((r) => !r.standalone)
+        .map((r) => {
+          const c = estimateCooling(this.deps.history.samples, r.name, 7, this.now());
+          const stop = this.deps.scheduler.stopFor(r.name);
+          return `- ${roomKey(r.name)}: ${c.ratePerHour === null ? "noch zu wenig Daten" : `${String(c.ratePerHour).replace(".", ",")} °C pro Stunde (aus ${c.hours} Std.)`}${stop ? `, Plan hört ${stop} Min. vor dem Absenken auf` : ""}`;
+        }),
+      "",
       "Regelgüte der letzten 48 Stunden:",
       describeRegulation(
         heatingRooms(state)
@@ -626,7 +636,7 @@ export class AiManager {
           .map((r) => analyzeRegulation(this.deps.history.samples, r.name, 48, this.now(), this.data.knownWarmRooms)),
       ) || "- keine Daten",
       "",
-      describeSchedule(this.deps.scheduler.data, this.deps.scheduler.status),
+      describeSchedule(this.deps.scheduler.data, this.deps.scheduler.status, (r) => this.deps.scheduler.stopFor(r)),
       "",
       "Deine letzten Durchläufe:",
       ...(recent.length ? recent : ["- noch keine"]),

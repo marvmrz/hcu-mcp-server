@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyzeRegulation } from "../src/regulation.js";
+import { analyzeRegulation, estimateCooling, stopEarlyFromCooling } from "../src/regulation.js";
 import type { Sample } from "../src/ai-manager.js";
 
 const now = new Date("2026-12-19T12:00:00Z").getTime();
@@ -73,5 +73,15 @@ describe("Regelgüte", () => {
     const r = analyzeRegulation(series(96, () => ({ actual: 21.6, setPoint: 16, valve: 0 })), "Schlafzimmer", 48, now, ["Schlafzimmer"]);
     expect(r.rating).toBe("gut");
     expect(r.findings[0]).toMatch(/Bekannt/);
+  });
+
+  it("schätzt das Auskühlen ohne Heizen", () => {
+    // 12 Std. ohne Heizen, 0,6 °C Abnahme
+    const c = estimateCooling(series(48, (i) => ({ actual: 21 - i * 0.0125, setPoint: 17, valve: 0 })), "Schlafzimmer", 7, now);
+    expect(c.ratePerHour).toBeCloseTo(0.05, 2);
+    expect(stopEarlyFromCooling(c.ratePerHour)).toBe(120);
+    expect(stopEarlyFromCooling(0.5)).toBe(60);
+    expect(stopEarlyFromCooling(null)).toBe(0);
+    expect(estimateCooling(series(8, () => ({ valve: 0, setPoint: 17 })), "Schlafzimmer", 7, now).ratePerHour).toBeNull();
   });
 });

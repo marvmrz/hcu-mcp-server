@@ -35,6 +35,8 @@ export interface RoomSchedule {
   periods: SchedulePeriod[];
   /** Vorlauf in Minuten für diesen Raum, sonst der allgemeine Wert */
   leadMinutes?: number;
+  /** So viele Minuten vor einer Absenkung schon aufhören (fest); sonst automatisch aus dem Auskühlen */
+  stopEarlyMinutes?: number;
 }
 
 export interface ScheduleData {
@@ -100,13 +102,27 @@ export function plannedTemperature(rs: RoomSchedule, m: number): number {
  * Zieltemperatur mit Vorlauf: Steht innerhalb der Vorlaufzeit eine höhere Temperatur an,
  * gilt die schon jetzt. Absenken passiert pünktlich.
  */
-export function targetTemperature(rs: RoomSchedule, m: number, leadMinutes: number): number {
-  let target = plannedTemperature(rs, m);
-  const lead = rs.leadMinutes ?? leadMinutes;
-  for (let ahead = 15; ahead <= lead; ahead += 15) {
-    target = Math.max(target, plannedTemperature(rs, (m + ahead) % WEEK));
+export function targetTemperature(rs: RoomSchedule, m: number, leadMinutes: number, stopEarlyMinutes = 0): number {
+  const now = plannedTemperature(rs, m);
+  let target = now;
+  // Träge Räume: vor einer Absenkung früher aufhören, höchstens ein Drittel des warmen Zeitraums
+  const stop = rs.stopEarlyMinutes ?? stopEarlyMinutes;
+  if (stop > 0) {
+    const later = plannedTemperature(rs, (m + stop) % WEEK);
+    if (later < target) {
+      let len = 0;
+      while (len < 1440 && plannedTemperature(rs, (m - len - 15 + WEEK) % WEEK) === target) len += 15;
+      let ahead = 0;
+      while (ahead < stop && plannedTemperature(rs, (m + ahead) % WEEK) === target) ahead += 15;
+      const allowed = Math.floor((len + ahead) / 3 / 15) * 15;
+      if (ahead <= Math.min(stop, allowed)) target = plannedTemperature(rs, (m + ahead) % WEEK);
+    }
   }
-  if (lead % 15 !== 0) target = Math.max(target, plannedTemperature(rs, (m + lead) % WEEK));
+  const lead = rs.leadMinutes ?? leadMinutes;
+  // Vorlauf: nur für wärmere Zeiträume, die noch kommen (nicht für den laufenden)
+  const warmer = (v: number) => (v > now ? Math.max(target, v) : target);
+  for (let ahead = 15; ahead <= lead; ahead += 15) target = warmer(plannedTemperature(rs, (m + ahead) % WEEK));
+  if (lead % 15 !== 0) target = warmer(plannedTemperature(rs, (m + lead) % WEEK));
   return target;
 }
 
@@ -141,6 +157,8 @@ export interface SchedulerDeps {
   graceMinutes?: number;
   /** Absenkung in °C, die gerade gilt (z. B. alle sind weg); 0 = keine */
   setback?: () => number;
+  /** Automatisch früher aufhören (Minuten) je Raum, aus dem gemessenen Auskühlen */
+  stopEarly?: (room: string) => number;
   log?: (msg: string) => void;
 }
 
@@ -288,13 +306,22 @@ export class Scheduler {
     return result;
   }
 
+  /** Minuten "früher aus" für einen Raum (automatisch), 0 wenn unbekannt */
+  stopFor(room: string): number {
+    try {
+      return Math.max(0, Math.min(180, this.deps.stopEarly?.(roomKey(room)) ?? 0));
+    } catch {
+      return 0;
+    }
+  }
+
   private nowMs(): number {
     return (this.deps.now?.() ?? new Date()).getTime();
   }
 
   /** Zieltemperatur inkl. Absenkung bei Abwesenheit (nie unter 16 °C, außer der Plan liegt schon darunter). */
   private targetFor(room: HeatingRoom, rs: RoomSchedule, m: number): number {
-    const planned = targetTemperature(rs, m, this.data.leadMinutes);
+    const planned = targetTemperature(rs, m, this.data.leadMinutes, this.stopFor(room.name));
     const drop = this.deps.setback?.() ?? 0;
     const t = drop > 0 ? Math.max(planned - drop, Math.min(planned, 16)) : planned;
     return this.clamp(room, t);
@@ -316,9 +343,10 @@ export class Scheduler {
     const m0 = minuteOfWeek(new Date(now), this.timeZone);
     const limit = now + (this.deps.overrideMinutes ?? 240) * 60_000;
     // nächster Wechsel im Plan (in 5-Minuten-Schritten)
-    const cur = targetTemperature(rs, m0, this.data.leadMinutes);
+    const stop = this.stopFor(st.room);
+    const cur = targetTemperature(rs, m0, this.data.leadMinutes, stop);
     for (let step = 5; step * 60_000 < limit - now; step += 5) {
-      if (targetTemperature(rs, (m0 + step) % (7 * 1440), this.data.leadMinutes) !== cur) {
+      if (targetTemperature(rs, (m0 + step) % (7 * 1440), this.data.leadMinutes, stop) !== cur) {
         return new Date(Math.min(limit, now + step * 60_000)).toISOString();
       }
     }
@@ -350,17 +378,25 @@ export class Scheduler {
     const m0 = minuteOfWeek(new Date(now), this.timeZone);
     const out: Array<{ time: string; room: string; temperature: number; reason: string }> = [];
     for (const [room, rs] of Object.entries(this.data.rooms)) {
-      let cur = targetTemperature(rs, m0, this.data.leadMinutes);
+      const stop = this.stopFor(room);
+      let cur = targetTemperature(rs, m0, this.data.leadMinutes, stop);
       for (let step = 5; step <= hours * 60; step += 5) {
         const m = (m0 + step) % (7 * 1440);
-        const t = targetTemperature(rs, m, this.data.leadMinutes);
+        const t = targetTemperature(rs, m, this.data.leadMinutes, stop);
         if (t !== cur) {
           const planned = plannedTemperature(rs, m);
           out.push({
             time: new Date(now + step * 60_000).toISOString(),
             room,
             temperature: t,
-            reason: planned < t ? "Vorheizen (Fußbodenheizung ist träge)" : t > cur ? "Heizplan: wärmer" : "Heizplan: Absenkung",
+            reason:
+              planned < t
+                ? "Vorheizen (Fußbodenheizung ist träge)"
+                : t > cur
+                  ? "Heizplan: wärmer"
+                  : planned > t
+                    ? "Früher aus (Wohnung kühlt langsam ab)"
+                    : "Heizplan: Absenkung",
           });
           cur = t;
         }
@@ -397,7 +433,7 @@ export function describeDays(days: SchedulePeriod["days"]): string {
   return expandDays(days).map((i) => DAY_NAMES_DE[i]).join(", ");
 }
 
-export function describeSchedule(data: ScheduleData, status: RoomStatus[] = []): string {
+export function describeSchedule(data: ScheduleData, status: RoomStatus[] = [], stopFor?: (room: string) => number): string {
   const lines = [
     `Heizplan ${data.enabled ? "AN" : "AUS"}, Vorlauf ${data.leadMinutes} Minuten (Aufheizen beginnt so viel früher).`,
   ];
@@ -405,7 +441,10 @@ export function describeSchedule(data: ScheduleData, status: RoomStatus[] = []):
   if (names.length === 0) lines.push("Noch keine Räume im Plan.");
   for (const name of names) {
     const rs = data.rooms[name];
-    const lead = rs.leadMinutes !== undefined ? `, Vorlauf ${rs.leadMinutes} Min.` : "";
+    const stop = rs.stopEarlyMinutes ?? stopFor?.(name) ?? 0;
+    const lead =
+      (rs.leadMinutes !== undefined ? `, Vorlauf ${rs.leadMinutes} Min.` : "") +
+      (stop > 0 ? `, hört ${stop} Min. vor dem Absenken auf${rs.stopEarlyMinutes !== undefined ? " (fest)" : " (automatisch)"}` : "");
     lines.push(`\n${name}: sonst ${String(rs.base).replace(".", ",")} °C${lead}`);
     for (const p of rs.periods) {
       lines.push(`  - ${describeDays(p.days)} ${p.from}–${p.to}: ${String(p.temperature).replace(".", ",")} °C`);
