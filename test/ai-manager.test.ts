@@ -70,7 +70,7 @@ describe("KI-Manager", () => {
     expect(scheduler.data.rooms["Bad"].leadMinutes).toBe(120);
     expect(e.changes[0].what).toBe("Vorlauf 90 → 120 Min.");
     expect(e.summary).toMatch(/2 Stunden/);
-    expect(requests[0].model).toBe("claude-opus-5-5");
+    expect(requests[0].model).toBe("claude-opus-5-6");
     expect(requests[0].fallbacks).toBe("default");
     expect(requests[0].messages[0].content).toMatch(/Bad: ist 20.4 °C/);
     expect(requests[0].messages[0].content).toMatch(/Schlafzimmer so kalt wie möglich/);

@@ -22,7 +22,7 @@ import {
   type Scheduler,
 } from "./schedule.js";
 
-export const AI_MODEL = "claude-opus-5-5";
+export const AI_MODEL = "claude-opus-5-6";
 const MAX_STEPS = 8;
 const HISTORY_DAYS = 7;
 const SAMPLE_MINUTES = 15;
