@@ -71,50 +71,35 @@ struct AIView: View {
                         .background(Theme.ink, in: RoundedRectangle(cornerRadius: 18))
                     }
 
-                    if let rs = o.reminders, !rs.isEmpty {
-                        SectionTitle(title: "Erinnerungen")
-                        VStack(alignment: .leading, spacing: 10) {
-                            ForEach(rs) { r in
-                                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                    Image(systemName: "bell").foregroundStyle(Theme.accent)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        MarkdownText(text: r.task, selectable: false).font(.subheadline)
-                                        Text(r.due.formatted(.dateTime.weekday(.abbreviated).day().month().hour().minute().locale(Locale(identifier: "de_DE"))))
-                                            .font(.caption).foregroundStyle(Theme.secondary)
-                                    }
+                    let rs = o.reminders ?? [], reports = o.reports ?? [], notes = o.notes ?? []
+                    if !rs.isEmpty || !reports.isEmpty || !notes.isEmpty {
+                        SectionTitle(title: "Gedächtnis der KI")
+                        VStack(spacing: 0) {
+                            if !rs.isEmpty {
+                                MemoryFolderRow(icon: "bell", title: "Erinnerungen", count: rs.count) {
+                                    MemoryList(title: "Erinnerungen", items: rs.map {
+                                        MemoryItem(id: "r\($0.id)", icon: "bell", title: $0.title ?? $0.task, date: $0.due, text: $0.task, future: true)
+                                    })
+                                }
+                            }
+                            if !reports.isEmpty {
+                                if !rs.isEmpty { Divider() }
+                                MemoryFolderRow(icon: "doc.text", title: "Berichte", count: reports.count) {
+                                    MemoryList(title: "Berichte der KI", items: reports.map {
+                                        MemoryItem(id: "b\($0.at.timeIntervalSince1970)", icon: "doc.text", title: $0.title ?? $0.task ?? "Bericht", date: $0.at, text: $0.text)
+                                    })
+                                }
+                            }
+                            if !notes.isEmpty {
+                                if !rs.isEmpty || !reports.isEmpty { Divider() }
+                                MemoryFolderRow(icon: "bookmark", title: "Notizen", count: notes.count) {
+                                    MemoryList(title: "Was sich die KI gemerkt hat", items: notes.map {
+                                        MemoryItem(id: "n\($0.id)", icon: "bookmark", title: $0.title ?? $0.text, date: $0.at, text: $0.text)
+                                    })
                                 }
                             }
                         }
-                        .card()
-                    }
-
-                    if let reports = o.reports, !reports.isEmpty {
-                        SectionTitle(title: "Berichte der KI")
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(Array(reports.prefix(5))) { r in
-                                DisclosureGroup {
-                                    MarkdownText(text: r.text, selectable: true).font(.footnote).padding(.vertical, 6)
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(r.task ?? "Bericht").font(.subheadline.weight(.semibold)).lineLimit(1)
-                                        Text(Format.relative(r.at)).font(.caption).foregroundStyle(Theme.secondary)
-                                    }
-                                }
-                                .padding(.vertical, 8)
-                            }
-                        }
-                        .card()
-                    }
-
-                    if let notes = o.notes, !notes.isEmpty {
-                        SectionTitle(title: "Was sich die KI gemerkt hat")
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(notes) { n in
-                                Label { MarkdownText(text: n.text, selectable: false) } icon: { Image(systemName: "bookmark") }
-                                    .font(.footnote)
-                            }
-                        }
-                        .card()
+                        .card(padding: 4)
                     }
 
                     if let reg = o.regulation, !reg.isEmpty {
@@ -258,5 +243,93 @@ private struct RegulationRow: View {
         case nil: Theme.secondary
         default: Theme.accent
         }
+    }
+}
+
+// MARK: Gedächtnis-Ordner
+
+private struct MemoryItem: Identifiable {
+    var id: String
+    var icon: String
+    var title: String
+    var date: Date?
+    var text: String
+    var future = false
+}
+
+private struct MemoryFolderRow<Destination: View>: View {
+    var icon: String
+    var title: String
+    var count: Int
+    @ViewBuilder var destination: () -> Destination
+
+    var body: some View {
+        NavigationLink(destination: destination) {
+            HStack(spacing: 12) {
+                Image(systemName: icon).foregroundStyle(Theme.accent).frame(width: 22)
+                Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
+                Spacer()
+                Text("\(count)").font(.subheadline).foregroundStyle(Theme.secondary)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct MemoryList: View {
+    var title: String
+    var items: [MemoryItem]
+    @State private var open: Set<String> = []
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                ForEach(items) { item in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Button {
+                            withAnimation(.snappy) {
+                                if open.contains(item.id) { open.remove(item.id) } else { open.insert(item.id) }
+                            }
+                        } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                Image(systemName: item.icon).foregroundStyle(Theme.accent).frame(width: 20)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                                        .lineLimit(open.contains(item.id) ? nil : 1)
+                                        .multilineTextAlignment(.leading)
+                                    if let d = item.date {
+                                        Text(item.future
+                                             ? d.formatted(.dateTime.weekday(.abbreviated).day().month().hour().minute().locale(Locale(identifier: "de_DE")))
+                                             : Format.relative(d))
+                                            .font(.caption).foregroundStyle(Theme.secondary)
+                                    }
+                                }
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.down")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Theme.secondary)
+                                    .rotationEffect(.degrees(open.contains(item.id) ? 180 : 0))
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        if open.contains(item.id) {
+                            MarkdownText(text: item.text, selectable: true)
+                                .font(.footnote)
+                                .padding(.leading, 30)
+                        }
+                    }
+                    .padding(.vertical, 12)
+                    if item.id != items.last?.id { Divider() }
+                }
+            }
+            .card()
+            .padding(16)
+        }
+        .screen(title)
     }
 }
