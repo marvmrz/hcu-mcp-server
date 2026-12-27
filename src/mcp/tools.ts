@@ -464,10 +464,10 @@ export function registerTools(server: McpServer, hcu: HcuClient, opts: ToolOptio
       {
         title: "KI-Manager: Notizen und Erinnerungen",
         description:
-          "Notizen und Erinnerungen des KI-Managers verwalten. action: list | add_note (text) | delete_note (id) | add_reminder (time 'JJJJ-MM-TT HH:MM' Ortszeit, text = Aufgabe; zur Zeit meldet sich die KI von selbst mit einer Zusammenfassung in der App) | cancel_reminder (id) | daily (Tageswerte, text = Raum optional, days).",
+          "Notizen und Erinnerungen des KI-Managers verwalten. action: list | add_note (text, höchstens 2000 Zeichen) | update_note (id, text) | delete_note (id) | add_reminder (time 'JJJJ-MM-TT HH:MM' Ortszeit, text = Aufgabe; zur Zeit meldet sich die KI von selbst mit einer Zusammenfassung in der App) | cancel_reminder (id) | daily (Tageswerte, text = Raum optional, days).",
         inputSchema: {
-          action: z.enum(["list", "add_note", "delete_note", "add_reminder", "cancel_reminder", "daily"]),
-          text: z.string().max(600).optional(),
+          action: z.enum(["list", "add_note", "update_note", "delete_note", "add_reminder", "cancel_reminder", "daily"]),
+          text: z.string().max(2000).optional(),
           id: z.coerce.number().int().optional(),
           time: z.string().optional(),
           days: z.coerce.number().int().min(1).max(180).optional(),
@@ -484,6 +484,7 @@ export function registerTools(server: McpServer, hcu: HcuClient, opts: ToolOptio
           }
           const map: Record<string, [string, unknown]> = {
             add_note: ["save_note", { text: a.text }],
+            update_note: ["update_note", { id: a.id, text: a.text }],
             delete_note: ["delete_note", { id: a.id }],
             add_reminder: ["set_reminder", { time: a.time, task: a.text }],
             cancel_reminder: ["cancel_reminder", { id: a.id }],

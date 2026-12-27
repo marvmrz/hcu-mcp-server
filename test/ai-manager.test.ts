@@ -211,4 +211,17 @@ describe("Gedächtnis", () => {
     expect(h.daily["2026-12-17"]["Bad"]).toMatchObject({ min: 20, max: 23, avg: 21.5, heatHours: 1 });
     expect(h.daily["2026-12-18"]["Bad"]).toMatchObject({ min: 20.4, max: 20.4 });
   });
+
+  it("lange Notizen: bis 2000 Zeichen ganz, darüber Fehlermeldung statt Abschneiden", async () => {
+    const { ai, requests } = setup([
+      toolUse("save_note", { text: "x".repeat(1500) }),
+      toolUse("save_note", { text: "y".repeat(2500) }),
+      toolUse("update_note", { id: 1, text: "kurz" }),
+      done("ok"),
+    ]);
+    await ai.chat([{ role: "user", text: "merk" }], "iPhone");
+    expect(ai.data.notes).toHaveLength(1);
+    expect(ai.data.notes![0].text).toBe("kurz");
+    expect(JSON.stringify(requests[2].messages.at(-1))).toMatch(/Notiz zu lang \(2500 Zeichen/);
+  });
 });

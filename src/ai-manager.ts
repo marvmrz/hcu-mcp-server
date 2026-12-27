@@ -167,6 +167,8 @@ export interface HistoryData {
 
 export const OUTDOOR = "Außen";
 const DAILY_DAYS = 180;
+/** Höchstlänge einer Notiz oder Erinnerungsaufgabe */
+export const NOTE_MAX = 2000;
 
 /** Außentemperatur aus den Wetterdaten der HCU */
 export function outdoorTemperature(state: SystemState): number | null {
@@ -647,8 +649,13 @@ export class AiManager {
     return [
       {
         name: "save_note",
-        description: "Speichert eine Notiz mit Datum, die du in allen späteren Durchläufen und Chats wieder siehst (z. B. Beobachtungen, Absprachen, worauf du achten sollst).",
+        description: "Speichert eine Notiz mit Datum (höchstens 2000 Zeichen), die du in allen späteren Durchläufen und Chats wieder siehst (z. B. Beobachtungen, Absprachen, worauf du achten sollst).",
         input_schema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+      },
+      {
+        name: "update_note",
+        description: "Ersetzt den Text einer bestehenden Notiz (z. B. um sie zu ergänzen oder zu korrigieren).",
+        input_schema: { type: "object", properties: { id: { type: "number" }, text: { type: "string" } }, required: ["id", "text"] },
       },
       {
         name: "delete_note",
@@ -688,12 +695,22 @@ export class AiManager {
   memoryTool(name: string, a: any): string | null {
     const nextId = (xs: Array<{ id: number }>) => xs.reduce((m, x) => Math.max(m, x.id), 0) + 1;
     if (name === "save_note") {
-      const text = String(a.text ?? "").trim().slice(0, 600);
+      const text = String(a.text ?? "").trim();
       if (!text) throw new Error("Notiz ist leer.");
+      if (text.length > NOTE_MAX) throw new Error(`Notiz zu lang (${text.length} Zeichen, höchstens ${NOTE_MAX}). Bitte kürzen oder auf mehrere Notizen aufteilen.`);
       const notes = this.data.notes ?? [];
       const n = { id: nextId(notes), at: new Date(this.now()).toISOString(), text };
       this.deps.store.update({ notes: [...notes, n].slice(-50) });
       return `Notiz ${n.id} gespeichert.`;
+    }
+    if (name === "update_note") {
+      const text = String(a.text ?? "").trim();
+      if (!text) throw new Error("Notiz ist leer.");
+      if (text.length > NOTE_MAX) throw new Error(`Notiz zu lang (${text.length} Zeichen, höchstens ${NOTE_MAX}).`);
+      const notes = this.data.notes ?? [];
+      if (!notes.some((n) => n.id === Number(a.id))) throw new Error(`Notiz ${a.id} gibt es nicht.`);
+      this.deps.store.update({ notes: notes.map((n) => (n.id === Number(a.id) ? { ...n, text, at: new Date(this.now()).toISOString() } : n)) });
+      return `Notiz ${a.id} ersetzt.`;
     }
     if (name === "delete_note") {
       this.deps.store.update({ notes: (this.data.notes ?? []).filter((n) => n.id !== Number(a.id)) });
@@ -703,7 +720,8 @@ export class AiManager {
       const due = parseLocalTime(String(a.time ?? ""), this.timeZone);
       if (due <= this.now()) throw new Error("Zeitpunkt liegt in der Vergangenheit.");
       if (due > this.now() + 60 * 86_400_000) throw new Error("Höchstens 60 Tage im Voraus.");
-      const task = String(a.task ?? "").trim().slice(0, 600);
+      const task = String(a.task ?? "").trim();
+      if (task.length > NOTE_MAX) throw new Error(`Aufgabe zu lang (${task.length} Zeichen, höchstens ${NOTE_MAX}).`);
       if (!task) throw new Error("Aufgabe fehlt.");
       const open = (this.data.reminders ?? []).filter((r) => !r.doneAt);
       if (open.length >= 10) throw new Error("Schon 10 offene Erinnerungen.");
