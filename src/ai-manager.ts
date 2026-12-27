@@ -67,6 +67,15 @@ export interface Note {
   id: number;
   at: string;
   text: string;
+  /** Kurzer Titel für die App */
+  title?: string;
+}
+
+/** Kurzer Titel: angegebener Titel oder erster Satz, höchstens 60 Zeichen */
+export function shortTitle(title: unknown, text: string): string {
+  const t = typeof title === "string" && title.trim() ? title.trim() : (text.split(/(?<=[.!?:])\s/)[0] ?? text);
+  const plain = t.replace(/[*_#`]/g, "").replace(/\s+/g, " ").trim();
+  return plain.length > 60 ? `${plain.slice(0, 59).trimEnd()}…` : plain;
 }
 
 export interface Reminder {
@@ -74,6 +83,8 @@ export interface Reminder {
   /** fällig (ISO, UTC) */
   due: string;
   task: string;
+  /** Kurzer Titel für die App */
+  title?: string;
   createdAt: string;
   doneAt?: string;
 }
@@ -650,12 +661,20 @@ export class AiManager {
       {
         name: "save_note",
         description: "Speichert eine Notiz mit Datum (höchstens 2000 Zeichen), die du in allen späteren Durchläufen und Chats wieder siehst (z. B. Beobachtungen, Absprachen, worauf du achten sollst).",
-        input_schema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+        input_schema: {
+          type: "object",
+          properties: { text: { type: "string" }, title: { type: "string", description: "Kurzer Titel für die App, 2 bis 6 Wörter" } },
+          required: ["text", "title"],
+        },
       },
       {
         name: "update_note",
         description: "Ersetzt den Text einer bestehenden Notiz (z. B. um sie zu ergänzen oder zu korrigieren).",
-        input_schema: { type: "object", properties: { id: { type: "number" }, text: { type: "string" } }, required: ["id", "text"] },
+        input_schema: {
+          type: "object",
+          properties: { id: { type: "number" }, text: { type: "string" }, title: { type: "string", description: "Kurzer Titel, 2 bis 6 Wörter" } },
+          required: ["id", "text"],
+        },
       },
       {
         name: "delete_note",
@@ -671,8 +690,9 @@ export class AiManager {
           properties: {
             time: { type: "string", description: "JJJJ-MM-TT HH:MM, Ortszeit" },
             task: { type: "string", description: "Was du dann prüfen und zusammenfassen sollst" },
+            title: { type: "string", description: "Kurzer Titel für die App, 2 bis 6 Wörter, z. B. „Urlaub: Abkühlung auswerten“" },
           },
-          required: ["time", "task"],
+          required: ["time", "task", "title"],
         },
       },
       {
@@ -699,7 +719,7 @@ export class AiManager {
       if (!text) throw new Error("Notiz ist leer.");
       if (text.length > NOTE_MAX) throw new Error(`Notiz zu lang (${text.length} Zeichen, höchstens ${NOTE_MAX}). Bitte kürzen oder auf mehrere Notizen aufteilen.`);
       const notes = this.data.notes ?? [];
-      const n = { id: nextId(notes), at: new Date(this.now()).toISOString(), text };
+      const n = { id: nextId(notes), at: new Date(this.now()).toISOString(), text, title: shortTitle(a.title, text) };
       this.deps.store.update({ notes: [...notes, n].slice(-50) });
       return `Notiz ${n.id} gespeichert.`;
     }
@@ -709,7 +729,7 @@ export class AiManager {
       if (text.length > NOTE_MAX) throw new Error(`Notiz zu lang (${text.length} Zeichen, höchstens ${NOTE_MAX}).`);
       const notes = this.data.notes ?? [];
       if (!notes.some((n) => n.id === Number(a.id))) throw new Error(`Notiz ${a.id} gibt es nicht.`);
-      this.deps.store.update({ notes: notes.map((n) => (n.id === Number(a.id) ? { ...n, text, at: new Date(this.now()).toISOString() } : n)) });
+      this.deps.store.update({ notes: notes.map((n) => (n.id === Number(a.id) ? { ...n, text, title: shortTitle(a.title, text), at: new Date(this.now()).toISOString() } : n)) });
       return `Notiz ${a.id} ersetzt.`;
     }
     if (name === "delete_note") {
@@ -726,7 +746,7 @@ export class AiManager {
       const open = (this.data.reminders ?? []).filter((r) => !r.doneAt);
       if (open.length >= 10) throw new Error("Schon 10 offene Erinnerungen.");
       const all = this.data.reminders ?? [];
-      const r = { id: nextId(all), due: new Date(due).toISOString(), task, createdAt: new Date(this.now()).toISOString() };
+      const r = { id: nextId(all), due: new Date(due).toISOString(), task, title: shortTitle(a.title, task), createdAt: new Date(this.now()).toISOString() };
       this.deps.store.update({ reminders: [...all, r].slice(-50) });
       return `Erinnerung ${r.id} für ${this.fmtTime(r.due)} gesetzt.`;
     }

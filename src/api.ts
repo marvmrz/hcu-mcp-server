@@ -7,7 +7,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { HcuClient } from "./hcu/client.js";
 import { HeatingService, absenceOverride, findRoom, heatingRooms, homeClimate, type HeatingRoom } from "./heating.js";
 import { roomKey, type Scheduler } from "./schedule.js";
-import { deviceOffset, offsetAdvice, outdoorTemperature, type AiManager, type Sample } from "./ai-manager.js";
+import { deviceOffset, offsetAdvice, outdoorTemperature, shortTitle, type AiManager, type Sample } from "./ai-manager.js";
 import type { Presence, PresenceState } from "./presence.js";
 import type { Updater } from "./update/updater.js";
 import { listDisplays, type DisplayScheduler } from "./displays.js";
@@ -219,13 +219,17 @@ export function createApi(deps: ApiDeps) {
             if (!o.until) return [];
             return [{ time: o.until, room: "Alle Räume", temperature: null, reason: `${o.mode === "vacation" ? "Urlaub" : "Eco-Modus"} endet, Heizplan läuft wieder` }];
           })(),
-          notes: (d.notes ?? []).map((n) => ({ id: n.id, at: n.at, text: n.text })),
-          reminders: (d.reminders ?? []).filter((r) => !r.doneAt).map((r) => ({ id: r.id, due: r.due, task: r.task })),
+          notes: (d.notes ?? []).map((n) => ({ id: n.id, at: n.at, title: shortTitle(n.title, n.text), text: n.text })),
+          reminders: (d.reminders ?? []).filter((r) => !r.doneAt).map((r) => ({ id: r.id, due: r.due, title: shortTitle(r.title, r.task), task: r.task })),
           reports: d.log
             .filter((e) => e.trigger.startsWith("Erinnerung"))
             .slice(-10)
             .reverse()
-            .map((e) => ({ at: e.at, task: e.trigger.replace(/^Erinnerung: /, ""), text: e.error ? `Fehler: ${e.error}` : e.summary })),
+            .map((e) => {
+              const task = e.trigger.replace(/^Erinnerung: /, "");
+              const r = (d.reminders ?? []).find((x) => x.task === task);
+              return { at: e.at, title: shortTitle(r?.title, task), task, text: e.error ? `Fehler: ${e.error}` : e.summary };
+            }),
           outdoor: outdoorTemperature(deps.hcu.state),
           regulation: heatingRooms(deps.hcu.state)
             .filter((r) => !r.standalone)
