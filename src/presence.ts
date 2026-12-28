@@ -17,8 +17,10 @@ export interface PresenceSettings {
 }
 
 export interface PresenceData {
-  people: Record<string, { state: PresenceState; since: string }>;
+  people: Record<string, { state: PresenceState; since: string; lastReport?: string }>;
   settings: PresenceSettings;
+  /** Letzte Meldungen (zur Fehlersuche), neueste zuletzt */
+  events?: Array<{ at: string; device: string; state: PresenceState; changed: boolean }>;
 }
 
 export const DEFAULT_PRESENCE: PresenceData = {
@@ -36,10 +38,25 @@ export class Presence {
     return this.store.get();
   }
 
+  /** Meldung der App. "since" ändert sich nur, wenn sich der Zustand ändert. */
   report(device: string, state: PresenceState): void {
+    const at = new Date(this.now()).toISOString();
     const cur = this.data.people[device];
-    if (cur?.state === state) return;
-    this.store.update({ people: { ...this.data.people, [device]: { state, since: new Date(this.now()).toISOString() } } });
+    const changed = cur?.state !== state;
+    const events = [...(this.data.events ?? []), { at, device, state, changed }].slice(-200);
+    this.store.update({
+      people: { ...this.data.people, [device]: { state, since: changed ? at : cur!.since, lastReport: at } },
+      events,
+    });
+  }
+
+  /** Person (Gerät) aus der Anwesenheit entfernen, z. B. alter Gerätename */
+  remove(device: string): boolean {
+    if (!this.data.people[device]) return false;
+    const people = { ...this.data.people };
+    delete people[device];
+    this.store.update({ people });
+    return true;
   }
 
   updateSettings(patch: Partial<PresenceSettings>): PresenceSettings {

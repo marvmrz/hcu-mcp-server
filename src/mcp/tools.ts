@@ -2,6 +2,7 @@
  * MCP-Werkzeuge. Namen auf Englisch (stabil für Clients), Beschreibungen und
  * Antworten auf Deutsch.
  */
+import type { Presence } from "../presence.js";
 import { analyzeRegulation, describeRegulation } from "../regulation.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -19,6 +20,7 @@ export interface ToolOptions {
   /** KI-Manager; ohne ihn gibt es keine ai_manager_*-Werkzeuge. */
   ai?: AiManager;
   updater?: Updater;
+  presence?: Presence;
 }
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
@@ -442,6 +444,32 @@ export function registerTools(server: McpServer, hcu: HcuClient, opts: ToolOptio
     );
   }
   const ai = opts.ai;
+  const presence = opts.presence;
+  if (presence) {
+    server.registerTool(
+      "presence_status",
+      {
+        title: "Anwesenheit: Stand und Meldungen",
+        description:
+          "Zeigt, wer laut iOS-App zu Hause oder unterwegs ist (Zustand, seit wann, letzte Meldung), ob gerade abgesenkt wird, und die letzten Meldungen der Geräte. Mit remove kann ein veralteter Gerätename entfernt werden.",
+        inputSchema: { count: z.coerce.number().int().min(1).max(200).default(30), remove: z.string().optional() },
+        annotations: WRITE,
+      },
+      async ({ count, remove }: { count: number; remove?: string }) => {
+        const out: string[] = [];
+        if (remove) out.push(presence.remove(remove) ? `Entfernt: ${remove}` : `Nicht gefunden: ${remove}`);
+        const d = presence.data;
+        out.push(`Absenkung jetzt: ${presence.setback()} °C (Einstellungen: ${JSON.stringify(d.settings)})`);
+        out.push("Personen:");
+        for (const [dev, p] of Object.entries(d.people)) out.push(`- ${dev}: ${p.state} seit ${p.since}, letzte Meldung ${p.lastReport ?? "unbekannt"}`);
+        out.push(`Letzte Meldungen (UTC, neueste zuerst):`);
+        for (const e of (d.events ?? []).slice(-count).reverse()) out.push(`- ${e.at} ${e.device}: ${e.state}${e.changed ? " (Wechsel)" : ""}`);
+        if (!(d.events ?? []).length) out.push("- noch keine aufgezeichnet (Aufzeichnung ab Version 0.8.4)");
+        return text(out.join("\n"));
+      },
+    );
+  }
+
   if (ai) {
     server.registerTool(
       "heating_regulation",

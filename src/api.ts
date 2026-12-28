@@ -145,7 +145,7 @@ export function createApi(deps: ApiDeps) {
         vacation: { active: c.absenceType === "VACATION", until: c.absenceType === "VACATION" ? hcuTimeToIso(c.absenceEndTime) : null, temperature: null },
         ai: aiSummary(),
         presence: {
-          people: Object.entries(deps.presence.data.people).map(([dev, p]) => ({ device: dev, name: dev, state: p.state, since: p.since })),
+          people: Object.entries(deps.presence.data.people).map(([dev, p]) => ({ device: dev, name: dev, state: p.state, since: p.since, lastReport: p.lastReport ?? null, me: dev === device })),
           setback: deps.presence.setback(),
         },
         me: { device },
@@ -338,6 +338,19 @@ export function createApi(deps: ApiDeps) {
         deps.presence.report(device, state);
         await deps.scheduler.tick();
         return { ok: true, setback: deps.presence.setback() };
+      }
+      if (method === "GET" && parts.length === 1) {
+        const d = deps.presence.data;
+        return {
+          people: Object.entries(d.people).map(([dev, p]) => ({ device: dev, state: p.state, since: p.since, lastReport: p.lastReport ?? null, me: dev === device })),
+          setback: deps.presence.setback(),
+          events: (d.events ?? []).slice(-50).reverse(),
+        };
+      }
+      if (method === "DELETE" && parts[1] === "people" && parts[2]) {
+        if (!deps.presence.remove(parts[2])) throw new ApiError(404, "Person nicht gefunden.");
+        await deps.scheduler.tick();
+        return { ok: true };
       }
       if (parts[1] === "settings" && method === "GET") return deps.presence.data.settings;
       if (parts[1] === "settings" && method === "PUT") {

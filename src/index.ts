@@ -19,7 +19,7 @@ import { DEFAULT_DISPLAYS, DisplayScheduler, type DisplayData } from "./displays
 import { HeatingService, findRoom } from "./heating.js";
 import { AiManager, DEFAULT_AI, History, type AiData, type HistoryData, type Sample } from "./ai-manager.js";
 
-export const VERSION = "0.8.3";
+export const VERSION = "0.8.4";
 /** Version des Plugin-Images (vom Loader gesetzt); ohne Loader gleich der App-Version */
 const IMAGE_VERSION = process.env.HCU_IMAGE_VERSION ?? VERSION;
 
@@ -110,7 +110,7 @@ async function main(): Promise<void> {
 
   const createServer = () => {
     const server = new McpServer({ name: "hcu-mcp-server", version: VERSION });
-    registerTools(server, hcu, { allowSecurity: config.allowSecurity, scheduler, ai, updater });
+    registerTools(server, hcu, { allowSecurity: config.allowSecurity, scheduler, ai, updater, presence });
     return server;
   };
 
