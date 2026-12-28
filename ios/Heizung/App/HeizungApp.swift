@@ -10,7 +10,7 @@ struct HeizungApp: App {
             RootView()
                 .environment(model)
                 .tint(Theme.accent)
-                .onChange(of: scenePhase) { _, phase in
+                .onChange(of: scenePhase, initial: true) { _, phase in
                     // Beim Verlassen der App sperren, beim Zurückkommen erneut Face ID verlangen.
                     if phase == .background { model.lock() }
                     if phase == .active { model.presence.sync() }
