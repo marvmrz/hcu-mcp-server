@@ -64,6 +64,16 @@ enum Format {
         return d.formatted(.dateTime.hour().minute().locale(Locale(identifier: "de_DE")))
     }
 
+    /// "17:02", "gestern 09:14" oder "Mi 23.12. 08:10"
+    static func since(_ d: Date) -> String {
+        let cal = Calendar.current
+        let de = Locale(identifier: "de_DE")
+        let t = d.formatted(.dateTime.hour().minute().locale(de))
+        if cal.isDateInToday(d) { return t }
+        if cal.isDateInYesterday(d) { return "gestern \(t)" }
+        return d.formatted(.dateTime.weekday(.abbreviated).day().month(.twoDigits).hour().minute().locale(de))
+    }
+
     static func day(_ d: Date?) -> String {
         guard let d else { return "–" }
         return d.formatted(.dateTime.day().month(.twoDigits).locale(Locale(identifier: "de_DE")))

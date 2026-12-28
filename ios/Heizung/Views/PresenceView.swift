@@ -49,7 +49,7 @@ struct PresenceView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p.name).font(.headline)
                             (Text(p.state.label).foregroundStyle(p.state == .home ? Theme.home : Theme.secondary)
-                                + Text(p.since.map { " · seit \(Format.time($0))" } ?? "").foregroundStyle(Theme.secondary))
+                                + Text(p.since.map { " · seit \(Format.since($0))" } ?? "").foregroundStyle(Theme.secondary))
                                 .font(.footnote)
                         }
                         Spacer()

@@ -44,6 +44,11 @@ final class PresenceMonitor: NSObject, CLLocationManagerDelegate {
         // Drinnen ist der GPS-Wert oft zu ungenau für "zu Hause". Der Kreis-Zustand
         // nutzt auch WLAN und Funkzellen und ist dort verlässlicher.
         for region in manager.monitoredRegions where region.identifier == "home" { manager.requestState(for: region) }
+        // Den eigenen Stand immer nochmal schicken: Der Server ignoriert Wiederholungen,
+        // holt aber nach, falls er einen anderen Stand hat (z. B. verlorene Meldung).
+        if defaults.string(forKey: "presence.pending") == nil, let lastState {
+            defaults.set(lastState.rawValue, forKey: "presence.pending")
+        }
         flushPending()
     }
 
