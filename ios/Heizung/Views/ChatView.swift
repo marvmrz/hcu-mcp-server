@@ -239,10 +239,15 @@ private struct Bubble: View {
 struct MarkdownText: View {
     var text: String
     var selectable = true
+    /// Nur die ersten n Abschnitte zeigen (z. B. als Kurzfassung).
+    var maxBlocks: Int? = nil
+
+    /// Anzahl der Abschnitte, um zu wissen, ob es mehr als die Kurzfassung gibt.
+    static func blockCount(_ text: String) -> Int { MarkdownText(text: text).blocks.count }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, b in
+            ForEach(Array(blocks.prefix(maxBlocks ?? .max).enumerated()), id: \.offset) { _, b in
                 switch b {
                 case .heading(let s):
                     inline(s).font(.subheadline.weight(.bold))
@@ -253,6 +258,8 @@ struct MarkdownText: View {
                     }
                 case .paragraph(let s):
                     inline(s)
+                case .table(let rows):
+                    table(rows)
                 }
             }
         }
@@ -267,14 +274,31 @@ struct MarkdownText: View {
         }
     }
 
-    private enum Block { case heading(String), bullet(String, String), paragraph(String) }
+    private enum Block { case heading(String), bullet(String, String), paragraph(String), table([[String]]) }
 
     private var blocks: [Block] {
         var out: [Block] = []
         var para: [String] = []
-        func flush() { if !para.isEmpty { out.append(.paragraph(para.joined(separator: "\n"))); para = [] } }
+        var rows: [[String]] = []
+        func flushTable() { if !rows.isEmpty { out.append(.table(rows)); rows = [] } }
+        func flush() {
+            flushTable()
+            if !para.isEmpty { out.append(.paragraph(para.joined(separator: "\n"))); para = [] }
+        }
         for raw in text.components(separatedBy: "\n") {
             let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("|") {
+                if !para.isEmpty { out.append(.paragraph(para.joined(separator: "\n"))); para = [] }
+                var cells = line.split(separator: "|", omittingEmptySubsequences: false)
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                if cells.first == "" { cells.removeFirst() }
+                if cells.last == "" { cells.removeLast() }
+                // Trennzeile |---|:--:| auslassen
+                let isRule = !cells.isEmpty && cells.allSatisfy { !$0.isEmpty && $0.allSatisfy { "-:".contains($0) } }
+                if !isRule { rows.append(cells) }
+                continue
+            }
+            flushTable()
             if line.isEmpty { flush(); continue }
             if line.hasPrefix("#") {
                 flush(); out.append(.heading(line.drop(while: { $0 == "#" }).trimmingCharacters(in: .whitespaces)))
@@ -289,6 +313,29 @@ struct MarkdownText: View {
         }
         flush()
         return out
+    }
+
+    private func table(_ rows: [[String]]) -> some View {
+        let columns = rows.map(\.count).max() ?? 0
+        return ScrollView(.horizontal, showsIndicators: false) {
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
+                    GridRow {
+                        ForEach(0..<columns, id: \.self) { c in
+                            inline(c < row.count ? row[c] : "")
+                                .fontWeight(i == 0 ? .semibold : .regular)
+                                .frame(maxWidth: c == columns - 1 ? 220 : nil, alignment: .leading)
+                                .fixedSize(horizontal: c != columns - 1, vertical: true)
+                        }
+                    }
+                    if i == 0 && rows.count > 1 {
+                        Divider().opacity(0.4).gridCellUnsizedAxes(.horizontal)
+                    }
+                }
+            }
+            .font(.footnote)
+            .padding(.vertical, 2)
+        }
     }
 
     private func inline(_ s: String) -> Text {

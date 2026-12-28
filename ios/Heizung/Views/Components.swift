@@ -51,12 +51,22 @@ struct SectionTitle: View {
 struct AICard: View {
     var summary: String
     var footer: String
+    @State private var expanded = false
 
     var body: some View {
+        let more = MarkdownText.blockCount(summary) > 1
         VStack(alignment: .leading, spacing: 6) {
             Label("KI REGELT DIE WOHNUNG", systemImage: "sparkles")
                 .font(.caption.weight(.semibold)).foregroundStyle(Theme.inkAccent)
-            MarkdownText(text: summary, selectable: false).font(.subheadline).foregroundStyle(.white)
+            MarkdownText(text: summary, selectable: false, maxBlocks: expanded ? nil : 1)
+                .font(.subheadline).foregroundStyle(.white)
+            if more {
+                Button(expanded ? "Weniger" : "Ganzer Bericht") {
+                    withAnimation(.snappy) { expanded.toggle() }
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.inkAccent)
+            }
             Text(footer).font(.caption).foregroundStyle(Color(hex: 0xBDB8AE))
         }
         .padding(16)
